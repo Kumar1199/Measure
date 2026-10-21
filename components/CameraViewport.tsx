@@ -207,7 +207,10 @@ export function CameraViewport({
           snapshot.getContext("2d")!.drawImage(v, 0, 0);
           // Run inference on a smaller copy. Normalized landmarks/masks still
           // map to the retained, full-resolution snapshot used for measurements.
-          const inferenceWidth = Math.min(640, snapshot.width);
+          // Fine-detail stages need more segmentation pixels at the wrist and
+          // neckline; full-body rotation stages retain the faster 640px path.
+          const detailStage = ["torso", "arm", "armProfile", "thighProfile"].includes(currentCaptureKey.current);
+          const inferenceWidth = Math.min(detailStage ? 960 : 640, snapshot.width);
           const bitmap = await createImageBitmap(snapshot, {
             resizeWidth: inferenceWidth,
             resizeHeight: Math.round(

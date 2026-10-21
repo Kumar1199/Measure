@@ -39,6 +39,7 @@ export type PrecisionScan = {
   // stay local and provide redundant silhouette diameters; they are not a
   // depth-sensor mesh.
   captures: Partial<Record<PrecisionAngle, Capture>>;
+  details?: Partial<Record<"torso" | "arm" | "armProfile" | "thighProfile", Capture>>;
 };
 export type CaptureSet = Record<View, Capture> & { precision?: PrecisionScan };
 export type Point = { x: number; y: number };

@@ -87,8 +87,8 @@ export function CaptureReview({
         <section className="precision-summary" aria-label="Precision scan coverage">
           <div>
             <span className="eyebrow">HEIGHT-CALIBRATED MULTI-ANGLE SCAN</span>
-            <strong>{precisionAngles.filter((angle) => captures.precision?.captures[angle]).length}/8 rotation views accepted</strong>
-            <p>Entered height sets the centimetre scale. The extra side profiles provide redundant silhouette depth evidence; this is not a depth-sensor mesh.</p>
+            <strong>{precisionAngles.filter((angle) => captures.precision?.captures[angle]).length}/8 rotation views accepted · {Object.values(captures.precision.details ?? {}).filter(Boolean).length}/4 detail views accepted</strong>
+            <p>Entered height sets the centimetre scale. Dedicated torso, arm and thigh profiles provide the contours needed for the smaller circumferences; this is not a depth-sensor mesh.</p>
           </div>
           <div className="precision-ring" aria-hidden="true">
             {precisionAngles.map((angle, index) => <i key={angle} className={captures.precision?.captures[angle] ? "accepted" : ""} style={{ transform: `rotate(${index * 45}deg)` }} />)}

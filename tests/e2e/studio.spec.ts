@@ -210,7 +210,7 @@ test("profile validation, twelve fields, tape comparison, and export", async ({
 }) => {
   await page.goto("/");
   await expect(page.getByRole("button", { name: /Precision 3D scan/ })).toHaveClass(/selected/);
-  await expect(page.getByText("Height-calibrated silhouette scan · 0/9 positions accepted.")).toBeVisible();
+  await expect(page.getByText("Height-calibrated silhouette scan · 0/12 positions accepted.")).toBeVisible();
   await expect(page.getByLabel("Your height")).toHaveValue("");
   await expect(
     page.getByRole("button", { name: "Enable camera" }),

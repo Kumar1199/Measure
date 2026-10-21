@@ -2,7 +2,7 @@ import type { Capture, PrecisionAngle, PrecisionScan, View } from "./types";
 import { bodyReference } from "./bodyReference";
 
 export type PrecisionStage = {
-  angle: PrecisionAngle | "arm";
+  angle: PrecisionAngle | "torso" | "arm" | "armProfile" | "thighProfile";
   label: string;
   instruction: string;
   // Reuse the established pose checks. Diagonal positions use the front
@@ -19,7 +19,10 @@ export const precisionStages: PrecisionStage[] = [
   { angle: "backLeft", label: "Back left · 225°", qualityView: "front", instruction: "Turn left 45° from the back. Keep arms slightly away from your sides." },
   { angle: "left", label: "Left · 270°", qualityView: "side", instruction: "Show your left profile. Keep the near arm forward and the full body in frame." },
   { angle: "frontLeft", label: "Front left · 315°", qualityView: "front", instruction: "Turn left 45° from the front. Keep the same A-pose and stay still." },
+  { angle: "torso", label: "Neck + chest detail", qualityView: "front", instruction: "Face the camera. Keep hair and collar clear of the neck, lift both arms well away from your chest, and breathe normally." },
   { angle: "arm", label: "Arm detail", qualityView: "arm", instruction: "Face the camera. Hold one arm clear of your torso, sideways in the camera plane, with a slight elbow bend." },
+  { angle: "armProfile", label: "Arm profile detail", qualityView: "side", instruction: "Turn 90° right. Hold the near arm forward and clear of your torso so its upper arm and wrist outline are visible." },
+  { angle: "thighProfile", label: "Thigh profile detail", qualityView: "side", instruction: "Turn 90° right and place the near foot half a step forward. Keep both hands away from your thighs so the upper-leg outline stays separate." },
 ];
 
 export const precisionAngles = precisionStages
@@ -46,4 +49,8 @@ export function precisionProfiles(scan: PrecisionScan | undefined): Capture[] {
   return [captures?.right, captures?.left].filter(
     (capture): capture is Capture => Boolean(capture),
   );
+}
+
+export function precisionDetail(scan: PrecisionScan | undefined, key: "torso" | "arm" | "armProfile" | "thighProfile") {
+  return scan?.details?.[key];
 }

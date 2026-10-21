@@ -12,7 +12,7 @@ import { bodyReference, visibleSideIndices } from "./bodyReference";
 import { defaultLevels, median, torsoAnchors } from "./captureQuality";
 import { limbSlice, limbIsIsolated } from "./silhouette";
 import { projectionRatio, projectionDiagnostics, sleeveIndices, armLengthRatioToFront } from "./projectionQuality";
-import { precisionAngles, precisionProfiles, precisionSpanVariation } from "./precisionScan";
+import { precisionAngles, precisionDetail, precisionProfiles, precisionSpanVariation } from "./precisionScan";
 
 const coreViews: View[] = ["front", "side", "back", "arm"];
 
@@ -27,6 +27,9 @@ function singleMeasurements(
   const { front, side, back, arm } = captures;
   const pair = assessCapturePair(front, side, profile.heightCm);
   const profileViews = [side, ...precisionProfiles(captures.precision)];
+  const torsoDetail = precisionDetail(captures.precision, "torso");
+  const armProfile = precisionDetail(captures.precision, "armProfile") ?? side;
+  const thighProfile = precisionDetail(captures.precision, "thighProfile") ?? side;
   const scale = (c: Capture, isSide = false) =>
     calibrate(c, profile.heightCm, isSide).scale;
   const length = (c: Capture, a: Point, b: Point, isSide = false) =>
@@ -35,7 +38,7 @@ function singleMeasurements(
   const circumference = (key: "neck" | "chest" | "belly" | "waist" | "hip") => {
     if (pair.severeMismatch) return null;
     const frontWidth = (() => {
-      const c = front;
+      const c = key === "neck" || key === "chest" ? (torsoDetail ? { ...torsoDetail, levels: front.levels } : front) : front;
       const { shoulder, hip } = torsoAnchors(c, false);
       const t = (c.levels ?? defaultLevels)[key] ?? defaultLevels.neck!;
       const y = shoulder.y + (hip.y - shoulder.y) * t;
@@ -72,9 +75,10 @@ function singleMeasurements(
     if (pair.reviewRequired) return null;
     const [s, e, w] = sleeveIndices(arm);
     const armSlice = limbSlice(arm, upper ? s : e, upper ? e : w, upper ? 0.5 : 0.94, false);
-    const profileSlice = limbSlice(side, near[upper ? 0 : 1], near[upper ? 1 : 2], upper ? 0.5 : 0.94, true);
-    if (!armSlice || !profileSlice || !limbIsIsolated(arm, upper ? s : e, upper ? e : w, upper ? 0.5 : 0.94, armSlice.widthPixels) || !limbIsIsolated(side, near[upper ? 0 : 1], near[upper ? 1 : 2], upper ? 0.5 : 0.94, profileSlice.widthPixels)) return null;
-    return ellipsePerimeter(armSlice.widthPixels * scale(arm), profileSlice.widthPixels * scale(side, true));
+    const profileNear = visibleSideIndices(armProfile.landmarks);
+    const profileSlice = limbSlice(armProfile, profileNear[upper ? 0 : 1], profileNear[upper ? 1 : 2], upper ? 0.5 : 0.94, true);
+    if (!armSlice || !profileSlice || !limbIsIsolated(arm, upper ? s : e, upper ? e : w, upper ? 0.5 : 0.94, armSlice.widthPixels) || !limbIsIsolated(armProfile, profileNear[upper ? 0 : 1], profileNear[upper ? 1 : 2], upper ? 0.5 : 0.94, profileSlice.widthPixels)) return null;
+    return ellipsePerimeter(armSlice.widthPixels * scale(arm), profileSlice.widthPixels * scale(armProfile, true));
   };
   const backA = reviewedPoint(back, "shoulderA", "back"),
     backB = reviewedPoint(back, "shoulderB", "back");
@@ -116,7 +120,14 @@ function singleMeasurements(
       Math.abs(waistbandPoint.y - reviewedPoint(side, "pantHem", "side").y) *
       side.height *
       scale(side, true),
-    thigh: pairedLimb(near[3],near[4],0.32),
+    thigh: (() => {
+      const thighNear = visibleSideIndices(thighProfile.landmarks);
+      const frontSlice = limbSlice(front, near[3], near[4], 0.32, false);
+      const profileSlice = limbSlice(thighProfile, thighNear[3], thighNear[4], 0.32, true);
+      return frontSlice && profileSlice && limbIsIsolated(front, near[3], near[4], 0.32, frontSlice.widthPixels) && limbIsIsolated(thighProfile, thighNear[3], thighNear[4], 0.32, profileSlice.widthPixels)
+        ? ellipsePerimeter(frontSlice.widthPixels * scale(front), profileSlice.widthPixels * scale(thighProfile, true))
+        : pairedLimb(near[3],near[4],0.32);
+    })(),
     waist: circumference("waist"),
   };
   const methods: Record<string, string> = {
