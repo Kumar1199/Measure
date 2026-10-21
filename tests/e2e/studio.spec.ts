@@ -104,6 +104,7 @@ for (const sideScale of [1, 0.8]) {
       { frames },
     );
     await page.goto("/");
+    await page.getByRole("button", { name: /Quick scan/ }).click();
     await page.getByLabel("Your height").fill("175");
     await page.getByRole("button", { name: "Enable camera" }).click();
     await expect(
@@ -208,6 +209,8 @@ test("profile validation, twelve fields, tape comparison, and export", async ({
   page,
 }) => {
   await page.goto("/");
+  await expect(page.getByRole("button", { name: /Precision 3D scan/ })).toHaveClass(/selected/);
+  await expect(page.getByText("Height-calibrated silhouette scan · 0/9 positions accepted.")).toBeVisible();
   await expect(page.getByLabel("Your height")).toHaveValue("");
   await expect(
     page.getByRole("button", { name: "Enable camera" }),

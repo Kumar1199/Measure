@@ -9,6 +9,7 @@ import {
   viewLabels,
 } from "@/lib/measurementCatalog";
 import { validateReview, calibrate, calculateMeasurements } from "@/lib/measurementCalculations";
+import { precisionAngles, precisionSpanVariation } from "@/lib/precisionScan";
 
 const labels: Record<keyof CaptureLevels, string> = {
   neck: "Neckline",
@@ -40,8 +41,9 @@ export function CaptureReview({
 }) {
   const [confirmed, setConfirmed] = useState(false);
   const [backConfirmed, setBackConfirmed] = useState(false);
-  const reviewed = Object.fromEntries(
-    views.map((view) => [
+  const reviewed = {
+    ...captures,
+    ...Object.fromEntries(views.map((view) => [
       view,
       {
         ...captures[view],
@@ -49,8 +51,8 @@ export function CaptureReview({
         points: captures[view].points ?? defaultPoints(captures[view], view),
         heightOffsets: captures[view].heightOffsets ?? { crown: 0, heel: 0 },
       },
-    ]),
-  ) as CaptureSet;
+    ])),
+  } as CaptureSet;
   let error = "";
   let preview: ReturnType<typeof calculateMeasurements> = [];
   try {
@@ -60,6 +62,7 @@ export function CaptureReview({
   } catch (e) {
     error = e instanceof Error ? e.message : "Review capture geometry.";
   }
+  const precisionVariation = precisionSpanVariation(captures.precision);
   const update = (view: View, values: Partial<Capture>) => {
     setConfirmed(false);
     onChange({ ...reviewed, [view]: { ...reviewed[view], ...values } });
@@ -80,6 +83,19 @@ export function CaptureReview({
         clothing, relaxed breathing and clear torso outlines.
       </p>
       <p>Shoulder dots are outline proposals, not confirmed anatomical tips. Check the outside shoulder tips and sleeve cuff endpoint carefully. Default positions alone do not verify placement.</p>
+      {captures.precision && (
+        <section className="precision-summary" aria-label="Precision scan coverage">
+          <div>
+            <span className="eyebrow">HEIGHT-CALIBRATED MULTI-ANGLE SCAN</span>
+            <strong>{precisionAngles.filter((angle) => captures.precision?.captures[angle]).length}/8 rotation views accepted</strong>
+            <p>Entered height sets the centimetre scale. The extra side profiles provide redundant silhouette depth evidence; this is not a depth-sensor mesh.</p>
+          </div>
+          <div className="precision-ring" aria-hidden="true">
+            {precisionAngles.map((angle, index) => <i key={angle} className={captures.precision?.captures[angle] ? "accepted" : ""} style={{ transform: `rotate(${index * 45}deg)` }} />)}
+          </div>
+          <small>{precisionVariation === null ? "Height consistency is unavailable." : `Height framing variation: ${(precisionVariation * 100).toFixed(1)}%. Keep this below 10% for the best result.`}</small>
+        </section>
+      )}
       <div className="capture-review-grid">
         {views.map((view) => {
           const capture = reviewed[view],

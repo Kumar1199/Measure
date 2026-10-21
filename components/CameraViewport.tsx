@@ -51,10 +51,16 @@ export function CameraViewport({
   disabled,
   onActive,
   referenceFront,
+  captureKey,
+  displayLabel,
+  instruction,
 }: {
-  onCapture: (capture: Capture, view: View) => View | null;
+  onCapture: (capture: Capture, captureKey: string) => View | null;
   referenceFront?: Capture;
   view: View;
+  captureKey?: string;
+  displayLabel?: string;
+  instruction?: string;
   onState: (state: CaptureState) => void;
   disabled: boolean;
   onActive: (value: boolean) => void;
@@ -79,8 +85,9 @@ export function CameraViewport({
   const [transitionSeconds, setTransitionSeconds] = useState(0);
   const transitionUntil = useRef(0);
   const currentView = useRef(view);
+  const currentCaptureKey = useRef(captureKey ?? view);
   const callbacks = useRef({onCapture,referenceFront,onActive});
-  useEffect(() => { currentView.current=view; callbacks.current={onCapture,referenceFront,onActive}; },[view,onCapture,referenceFront,onActive]);
+  useEffect(() => { currentView.current=view; currentCaptureKey.current=captureKey ?? view; callbacks.current={onCapture,referenceFront,onActive}; },[view,captureKey,onCapture,referenceFront,onActive]);
   const [error, setError] = useState(""),
     [loading, setLoading] = useState(false),
     [muted, setMuted] = useState(false);
@@ -147,7 +154,7 @@ export function CameraViewport({
         throw new Error(
           "This browser does not support local pose analysis. Use an updated Chrome, Edge, or Safari.",
         );
-      voiceDirector.speak(viewInstructions[view], true);
+      voiceDirector.speak(instruction ?? viewInstructions[view], true);
       const media = await navigator.mediaDevices.getUserMedia({
         audio: false,
         video: {
@@ -358,7 +365,7 @@ export function CameraViewport({
               image: snapshot.toDataURL("image/jpeg", 0.92),
               samples: samples.current,
             };
-            const nextView=callbacks.current.onCapture(capture,activeView);
+            const nextView=callbacks.current.onCapture(capture,currentCaptureKey.current);
             if(!nextView) { stop(); callbacks.current.onActive(false); return; }
             currentView.current=nextView;
             machine.current={...initialMachine(),state:"CALIBRATING"};
@@ -369,7 +376,7 @@ export function CameraViewport({
             setTransitionSeconds(8);
             setState("CALIBRATING");
             setCountdown(null); setHoldProgress(0); setValidation(null);
-            voiceDirector.speak(`${viewLabels[activeView]} captured. Next: ${viewInstructions[nextView]}`,true);
+            voiceDirector.speak(`${displayLabel ?? viewLabels[activeView]} captured. Move into the next position.`,true);
           } else if (
             next.machine.countdown !== null &&
             oldState !== next.machine.state
@@ -430,7 +437,7 @@ export function CameraViewport({
               : "CAMERA PREVIEW"}
         </span>
         <span className="camera-mode">
-          {viewLabels[view].toUpperCase() + " VIEW"}
+          {(displayLabel ?? viewLabels[view]).toUpperCase() + " VIEW"}
         </span>
       </div>
       <div className={`camera-stage ${active || loading ? "streaming" : ""}`}>
@@ -466,7 +473,7 @@ export function CameraViewport({
           analysisMs={analysisMs}
         />
         {active && <div className="pose-inset"><PoseExample view={view} compact /></div>}
-        {transitionSeconds>0 && <div className="pose-transition" role="status">{viewLabels[view]} pose · {transitionSeconds}s to get ready</div>}
+        {transitionSeconds>0 && <div className="pose-transition" role="status">{displayLabel ?? viewLabels[view]} pose · {transitionSeconds}s to get ready</div>}
         {loading && (
           <div className="camera-loading">
             <LoaderCircle className="spin" size={30} />

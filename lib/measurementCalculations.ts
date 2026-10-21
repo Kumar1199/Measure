@@ -12,6 +12,9 @@ import { bodyReference, visibleSideIndices } from "./bodyReference";
 import { defaultLevels, median, torsoAnchors } from "./captureQuality";
 import { limbSlice, limbIsIsolated } from "./silhouette";
 import { projectionRatio, projectionDiagnostics, sleeveIndices, armLengthRatioToFront } from "./projectionQuality";
+import { precisionAngles, precisionProfiles, precisionSpanVariation } from "./precisionScan";
+
+const coreViews: View[] = ["front", "side", "back", "arm"];
 
 function reviewedPoint(c: Capture, key: string, view: View): Point {
   return c.points?.[key] ?? defaultPoints(c, view)[key];
@@ -23,6 +26,7 @@ function singleMeasurements(
 ): Measurement[] {
   const { front, side, back, arm } = captures;
   const pair = assessCapturePair(front, side, profile.heightCm);
+  const profileViews = [side, ...precisionProfiles(captures.precision)];
   const scale = (c: Capture, isSide = false) =>
     calibrate(c, profile.heightCm, isSide).scale;
   const length = (c: Capture, a: Point, b: Point, isSide = false) =>
@@ -30,17 +34,27 @@ function singleMeasurements(
     scale(c, isSide);
   const circumference = (key: "neck" | "chest" | "belly" | "waist" | "hip") => {
     if (pair.severeMismatch) return null;
-    const widths = [front, side].map((c, i) => {
-      const { shoulder, hip } = torsoAnchors(c, i === 1);
+    const frontWidth = (() => {
+      const c = front;
+      const { shoulder, hip } = torsoAnchors(c, false);
       const t = (c.levels ?? defaultLevels)[key] ?? defaultLevels.neck!;
       const y = shoulder.y + (hip.y - shoulder.y) * t;
       const x = shoulder.x + (hip.x - shoulder.x) * t;
       const slice = robustContourSlice(c, y, x);
-      if (!slice || (slice.right-slice.left)*c.mask!.width<8 || (key!=="neck" && armObscuresSlice(c,y,slice,i===1))) return null;
-      return (slice.right - slice.left) * c.width * scale(c, i === 1);
-    });
-    return widths[0] && widths[1]
-      ? ellipsePerimeter(widths[0], widths[1])
+      if (!slice || (slice.right-slice.left)*c.mask!.width<8 || (key!=="neck" && armObscuresSlice(c,y,slice,false))) return null;
+      return (slice.right - slice.left) * c.width * scale(c, false);
+    })();
+    const depths = profileViews.map((c) => {
+      const { shoulder, hip } = torsoAnchors(c, true);
+      const t = (c.levels ?? defaultLevels)[key] ?? defaultLevels.neck!;
+      const y = shoulder.y + (hip.y - shoulder.y) * t;
+      const x = shoulder.x + (hip.x - shoulder.x) * t;
+      const slice = robustContourSlice(c, y, x);
+      if (!slice || (slice.right-slice.left)*c.mask!.width<8 || (key!=="neck" && armObscuresSlice(c,y,slice,true))) return null;
+      return (slice.right - slice.left) * c.width * scale(c, true);
+    }).filter((value): value is number => value !== null);
+    return frontWidth && depths.length
+      ? ellipsePerimeter(frontWidth, median(depths))
       : null;
   };
   const near=visibleSideIndices(side.landmarks);
@@ -53,6 +67,14 @@ function singleMeasurements(
       return slice&&limbIsIsolated(c,a,b,t,slice.widthPixels)?slice.widthPixels*scale(c,i===1):null;
     });
     return slices[0]&&slices[1]?ellipsePerimeter(slices[0],slices[1]):null;
+  };
+  const armDetailLimb = (upper: boolean) => {
+    if (pair.reviewRequired) return null;
+    const [s, e, w] = sleeveIndices(arm);
+    const armSlice = limbSlice(arm, upper ? s : e, upper ? e : w, upper ? 0.5 : 0.94, false);
+    const profileSlice = limbSlice(side, near[upper ? 0 : 1], near[upper ? 1 : 2], upper ? 0.5 : 0.94, true);
+    if (!armSlice || !profileSlice || !limbIsIsolated(arm, upper ? s : e, upper ? e : w, upper ? 0.5 : 0.94, armSlice.widthPixels) || !limbIsIsolated(side, near[upper ? 0 : 1], near[upper ? 1 : 2], upper ? 0.5 : 0.94, profileSlice.widthPixels)) return null;
+    return ellipsePerimeter(armSlice.widthPixels * scale(arm), profileSlice.widthPixels * scale(side, true));
   };
   const backA = reviewedPoint(back, "shoulderA", "back"),
     backB = reviewedPoint(back, "shoulderB", "back");
@@ -79,8 +101,8 @@ function singleMeasurements(
     chest: circumference("chest"),
     shoulder: shoulderProjection===null||shoulderProjection>=0.95?length(back, backA, backB):null,
     sleeve: sleeveProjection&&(compared===null||compared>=0.85)?length(arm, a, e) + length(arm, e, w):null,
-    bicep: pairedLimb(near[0],near[1],0.5),
-    wrist: pairedLimb(near[1],near[2],0.94),
+    bicep: armDetailLimb(true) ?? pairedLimb(near[0],near[1],0.5),
+    wrist: armDetailLimb(false) ?? pairedLimb(near[1],near[2],0.94),
     belly: circumference("belly"),
     hip: circumference("hip"),
     jacketLength:
@@ -100,9 +122,9 @@ function singleMeasurements(
   const methods: Record<string, string> = {
     neck: "Matched front/side neckline contours; ellipse estimate. Remove collars and hair from the neckline. If unresolved, retake with a clearer outline or enter a tape value.",
     bicep:
-      "Paired perpendicular front/side upper-arm contours on the same near-side arm; ellipse estimate. Unresolved or torso-merged contours need a retake or tape value.",
+      "Arm-detail and profile upper-arm contours; ellipse estimate. The precision scan uses a separated arm first, then falls back to matching full-body views. Unresolved or torso-merged contours need a retake or tape value.",
     wrist:
-      "Paired perpendicular front/side wrist contours on the same near-side arm; ellipse estimate. At least eight mask pixels across each diameter required. Unresolved cuffs/watch/contours need a retake or tape value.",
+      "Arm-detail and profile wrist contours; ellipse estimate. At least eight mask pixels across each diameter are required. Remove cuffs, watches and bracelets; unresolved contours need a retake or tape value.",
     thigh:
       "Paired front/side upper-thigh contours; ellipse estimate. Both legs must be visibly separated. Occluded or merged legs need a retake or tape value.",
     shoulder:
@@ -208,19 +230,12 @@ export function calculateMeasurements(
 ): Measurement[] {
   validateReview(captures);
   const base = singleMeasurements(captures, profile);
-  const count = Math.min(
-    ...Object.values(captures).map((c) => c.samples?.length ?? 0),
-  );
+  const count = Math.min(...coreViews.map((view) => captures[view].samples?.length ?? 0));
   if (count < 3) return base;
   const observations = Array.from({ length: count }, (_, i) => {
     try {
       return singleMeasurements(
-        Object.fromEntries(
-          Object.entries(captures).map(([view, c]) => [
-            view,
-            observation(c, i, view as View),
-          ]),
-        ) as CaptureSet,
+        Object.fromEntries(coreViews.map((view) => [view, observation(captures[view], i, view)])) as unknown as CaptureSet,
         profile,
       );
     } catch {
@@ -312,7 +327,9 @@ export function createResult(
       reviewedLevels: { front: front.levels, side: side.levels },
       heightOffsets: { front: front.heightOffsets, side: side.heightOffsets },
       views: Object.fromEntries(
-        Object.entries(captures).map(([view, c]) => [
+        coreViews.map((view) => {
+          const c = captures[view];
+          return [
           view,
           {
             observations: c.samples?.length ?? 1,
@@ -323,8 +340,15 @@ export function createResult(
             calibrationSpan: (()=>{const k=calibrate(c,profile.heightCm,view==="side");return {crown:k.crown,heel:k.heel,cmPerPixel:k.scale};})(),
             projection: projectionDiagnostics(c),
           },
-        ]),
+        ];
+        }),
       ),
+      precision: captures.precision ? {
+        expectedAngles: precisionAngles,
+        capturedAngles: precisionAngles.filter((angle) => Boolean(captures.precision?.captures[angle])),
+        heightSpanVariation: precisionSpanVariation(captures.precision),
+        method: "Height-calibrated multi-angle silhouette scan. The entered height sets scale; repeated left/right profiles provide redundant depth evidence. This is not a depth-sensor mesh or a tape replacement.",
+      } : undefined,
     },
   };
 }

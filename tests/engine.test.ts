@@ -152,11 +152,13 @@ describe("Twelve-measurement specification", () => {
   });
   it("uses median observations and withholds unstable shoulder measurements", () => {
     const c = fixtureSet();
-    Object.entries(c).forEach(
-      ([view, capture]) =>
-        (capture.samples = Array.from({ length: 5 }, () =>
+    (["front", "side", "back", "arm"] as const).forEach(
+      (view) => {
+        const capture = c[view];
+        capture.samples = Array.from({ length: 5 }, () =>
           syntheticCapture(view === "side"),
-        )),
+        );
+      },
     );
     const expected = row(c, "shoulder").valueCm;
     c.back.samples![0].landmarks[11].x -= 0.1;

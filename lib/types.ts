@@ -25,7 +25,22 @@ export type CaptureLevels = {
   hip: number;
 };
 export type View = "front" | "side" | "back" | "arm";
-export type CaptureSet = Record<View, Capture>;
+export type PrecisionAngle =
+  | "front"
+  | "frontRight"
+  | "right"
+  | "backRight"
+  | "back"
+  | "backLeft"
+  | "left"
+  | "frontLeft";
+export type PrecisionScan = {
+  // These are whole-body views captured while the person turns in place. They
+  // stay local and provide redundant silhouette diameters; they are not a
+  // depth-sensor mesh.
+  captures: Partial<Record<PrecisionAngle, Capture>>;
+};
+export type CaptureSet = Record<View, Capture> & { precision?: PrecisionScan };
 export type Point = { x: number; y: number };
 export type ReviewPoints = Record<string, Point>;
 export type Capture = Frame & {
@@ -92,5 +107,11 @@ export type ScanResult = {
         }
       >
     >;
+    precision?: {
+      expectedAngles: PrecisionAngle[];
+      capturedAngles: PrecisionAngle[];
+      heightSpanVariation: number | null;
+      method: string;
+    };
   };
 };
