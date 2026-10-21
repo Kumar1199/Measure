@@ -10,6 +10,7 @@ import {
   LoaderCircle,
 } from "lucide-react";
 import { BodyGuide } from "./BodyGuide";
+import { PoseExample } from "./PoseExample";
 import { PoseGuidanceOverlay } from "./PoseGuidanceOverlay";
 import { PoseDetector } from "@/lib/poseDetector";
 import { voiceDirector } from "@/lib/voiceDirector";
@@ -49,8 +50,10 @@ export function CameraViewport({
   onState,
   disabled,
   onActive,
+  referenceFront,
 }: {
-  onCapture: (capture: Capture) => void;
+  onCapture: (capture: Capture, view: View) => View | null;
+  referenceFront?: Capture;
   view: View;
   onState: (state: CaptureState) => void;
   disabled: boolean;
@@ -73,6 +76,11 @@ export function CameraViewport({
     [countdown, setCountdown] = useState<number | null>(null);
   const [holdProgress, setHoldProgress] = useState(0);
   const [analysisMs, setAnalysisMs] = useState(0);
+  const [transitionSeconds, setTransitionSeconds] = useState(0);
+  const transitionUntil = useRef(0);
+  const currentView = useRef(view);
+  const callbacks = useRef({onCapture,referenceFront,onActive});
+  useEffect(() => { currentView.current=view; callbacks.current={onCapture,referenceFront,onActive}; },[view,onCapture,referenceFront,onActive]);
   const [error, setError] = useState(""),
     [loading, setLoading] = useState(false),
     [muted, setMuted] = useState(false);
@@ -100,7 +108,9 @@ export function CameraViewport({
     setCountdown(null);
     setHoldProgress(0);
     setAnalysisMs(0);
-    onActive(false);
+    setTransitionSeconds(0);
+    transitionUntil.current=0;
+    callbacks.current.onActive(false);
   };
   // A hidden tab cannot maintain an uninterrupted hold or leave the camera running.
   useEffect(() => {
@@ -126,7 +136,7 @@ export function CameraViewport({
     starting.current = true;
     setError("");
     setLoading(true);
-    onActive(true);
+    callbacks.current.onActive(true);
     const token = session.current;
     try {
       if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia)
@@ -210,8 +220,12 @@ export function CameraViewport({
             height: snapshot.height,
           };
           if (!running.current || token !== session.current) return;
-          const side = view === "side";
-          const result = validateView(frame, view, previous.current);
+          const activeView=currentView.current;
+          const side = activeView === "side";
+          const transitionLeft=Math.max(0,Math.ceil((transitionUntil.current-performance.now())/1000));
+          setTransitionSeconds(transitionLeft);
+          const result = validateView(frame, activeView, previous.current, callbacks.current.referenceFront);
+          if(transitionLeft>0) { result.valid=false; result.message=`Change to ${viewLabels[activeView].toLowerCase()} pose. Capture checks resume in ${transitionLeft} seconds.`; }
           result.checks.push({
             label: "Body contour ready",
             valid: !!frame.mask,
@@ -316,7 +330,7 @@ export function CameraViewport({
             }
           if (
             frame.landmarks.length >= 33 &&
-            (view === "front" || view === "side")
+            (activeView === "front" || activeView === "side")
           ) {
             const { shoulder, hip } = torsoAnchors(frame, side);
             const sy = shoulder.y,
@@ -344,10 +358,18 @@ export function CameraViewport({
               image: snapshot.toDataURL("image/jpeg", 0.92),
               samples: samples.current,
             };
-            stop();
-            onActive(false);
-            onCapture(capture);
-            return;
+            const nextView=callbacks.current.onCapture(capture,activeView);
+            if(!nextView) { stop(); callbacks.current.onActive(false); return; }
+            currentView.current=nextView;
+            machine.current={...initialMachine(),state:"CALIBRATING"};
+            samples.current=[];
+            previous.current=undefined;
+            countdownRef.current=null;
+            transitionUntil.current=performance.now()+8000;
+            setTransitionSeconds(8);
+            setState("CALIBRATING");
+            setCountdown(null); setHoldProgress(0); setValidation(null);
+            voiceDirector.speak(`${viewLabels[activeView]} captured. Next: ${viewInstructions[nextView]}`,true);
           } else if (
             next.machine.countdown !== null &&
             oldState !== next.machine.state
@@ -443,6 +465,8 @@ export function CameraViewport({
           progress={holdProgress}
           analysisMs={analysisMs}
         />
+        {active && <div className="pose-inset"><PoseExample view={view} compact /></div>}
+        {transitionSeconds>0 && <div className="pose-transition" role="status">{viewLabels[view]} pose · {transitionSeconds}s to get ready</div>}
         {loading && (
           <div className="camera-loading">
             <LoaderCircle className="spin" size={30} />

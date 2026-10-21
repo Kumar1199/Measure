@@ -26,6 +26,13 @@ for (const sideScale of [1, 0.8]) {
     }));
     await page.addInitScript(
       ({ frames }) => {
+        const mediaDevices=navigator.mediaDevices;
+        const getUserMedia=mediaDevices.getUserMedia.bind(mediaDevices);
+        (window as unknown as {cameraRequests:number}).cameraRequests=0;
+        mediaDevices.getUserMedia=async constraints=>{
+          (window as unknown as {cameraRequests:number}).cameraRequests++;
+          return getUserMedia(constraints);
+        };
         // Replace only inference, leaving real camera acquisition, validation, the
         // FSM, snapshots, measurement calculation, and results rendering intact.
         window.Worker = class {
@@ -112,15 +119,22 @@ for (const sideScale of [1, 0.8]) {
       await expect(page.locator(".camera-mode")).toHaveText(mode + " VIEW", {
         timeout: 25000,
       });
-      if (mode !== "SIDE") await page.getByRole("checkbox").check();
-      await page.getByRole("button", { name: "Enable camera" }).click();
+      if (sideScale < 1 && mode === "SIDE") {
+        await page.getByRole("button",{name:"Cancel scan"}).click();
+        await expect(page.getByRole("button",{name:"Enable camera"})).toBeEnabled();
+        expect(await page.locator("video").evaluate(v=>(v as HTMLVideoElement).srcObject)).toBeNull();
+        await page.waitForTimeout(1000);
+        await expect(page.getByRole("button",{name:"Enable camera"})).toBeVisible();
+        await page.getByRole("button",{name:"Enable camera"}).click();
+      }
+      await expect(page.getByRole("img", {name: (mode === "SLEEVE" ? "Sleeve" : mode === "SIDE" ? "Side" : "Back") + " sample standing position"}).first()).toBeVisible();
     }
     await expect(
       page.getByRole("heading", { name: "Check the measurement lines." }),
     ).toBeVisible({ timeout: 25000 });
-    await expect(
-      page.getByRole("button", { name: "Calculate 12 measurements" }),
-    ).toBeDisabled();
+    expect(await page.evaluate(()=>(window as unknown as {cameraRequests:number}).cameraRequests)).toBe(sideScale < 1 ? 2 : 1);
+    await expect(page.getByLabel("Your height")).toBeDisabled();
+    await expect(page.getByRole("button", {name:"Calculate 12 measurements"})).toBeDisabled();
     await page
       .getByRole("slider", { name: "Front Belly level", exact: true })
       .fill("0.75");

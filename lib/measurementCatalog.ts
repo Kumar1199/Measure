@@ -1,4 +1,5 @@
 import type { Measurement, Capture, View, ReviewPoints } from "./types";
+import { shoulderTip } from "./silhouette";
 
 export const measurementCatalog: {
   key: string;
@@ -81,7 +82,7 @@ export const measurementCatalog: {
     name: "Thigh",
     category: "lower",
     guide:
-      "Measure around the fullest upper thigh just below the crotch, relaxed. Tape entry avoids inventing depth from overlapping legs.",
+      "Measure around the fullest upper thigh just below the crotch, relaxed. Camera estimates require separate front and side outlines of the same thigh. Use a tape if the legs overlap.",
   },
   {
     key: "waist",
@@ -109,10 +110,10 @@ export const viewInstructions: Record<View, string> = {
 export function defaultPoints(c: Capture, view: View): ReviewPoints {
   const l = c.landmarks;
   const point = (i: number) => ({ x: l[i].x, y: l[i].y });
-  if (view === "back") return { shoulderA: point(11), shoulderB: point(12) };
+  if (view === "back") return { shoulderA: shoulderTip(c,11), shoulderB: shoulderTip(c,12) };
   if (view === "arm") {
     const [s, e, w] = l[11].x < l[12].x ? [11, 13, 15] : [12, 14, 16];
-    return { shoulder: point(s), elbow: point(e), wrist: point(w) };
+    return { shoulder: shoulderTip(c,s), elbow: point(e), wrist: point(w) };
   }
   if (view === "front")
     return {

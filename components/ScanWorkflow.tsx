@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { Capture, CaptureSet, View } from "@/lib/types";
 import { viewInstructions, viewLabels } from "@/lib/measurementCatalog";
 import { CameraViewport } from "./CameraViewport";
+import { PoseExample } from "./PoseExample";
 import { CaptureReview } from "./CaptureReview";
 
 const views: View[] = ["front", "side", "back", "arm"];
@@ -20,22 +21,19 @@ export function ScanWorkflow({
   const [captures, setCaptures] = useState<Partial<CaptureSet>>({});
   const [view, setView] = useState<View | null>("front");
   const [running, setRunning] = useState(false);
-  const [acknowledged, setAcknowledged] = useState(false);
   const [sequence, setSequence] = useState(0);
   const select = (next: View) => {
     setView(next);
-    setAcknowledged(false);
     setSequence((n) => n + 1);
   };
-  const captured = (capture: Capture) => {
-    if (!view) return;
-    const updated = { ...captures, [view]: capture };
+  const captured = (capture: Capture, capturedView: View): View | null => {
+    const updated = { ...captures, [capturedView]: capture };
     setCaptures(updated);
-    setRunning(false);
     onActive(true); // Lock the calibration profile while accepted views exist.
     const next = views.find((v) => !updated[v]);
-    if (next) select(next);
-    else setView(null);
+    if (next) setView(next);
+    else { setRunning(false); setView(null); }
+    return next ?? null;
   };
   if (!view)
     return (
@@ -67,25 +65,13 @@ export function ScanWorkflow({
           <strong>{viewLabels[view]} view.</strong> {viewInstructions[view]}
         </p>
       </div>
-      {(view === "back" || view === "arm") && (
-        <label className="review-confirm">
-          <input
-            type="checkbox"
-            checked={acknowledged}
-            onChange={(e) => setAcknowledged(e.target.checked)}
-            disabled={running}
-          />
-          {view === "back"
-            ? "I am ready to turn my back to the camera after enabling it."
-            : "I understand the sleeve pose and will review the correct arm."}
-        </label>
-      )}
+      <PoseExample view={view} />
+      <p className="muted">Enable the camera once. All four views capture automatically, with an eight-second change-of-pose interval. Follow the picture and voice guidance; review the photos at the end.</p>
       <CameraViewport
-        key={`${view}-${sequence}`}
+        key={sequence}
         view={view}
-        disabled={
-          disabled || ((view === "back" || view === "arm") && !acknowledged)
-        }
+        referenceFront={captures.front}
+        disabled={disabled}
         onCapture={captured}
         onState={() => {}}
         onActive={(value) => {

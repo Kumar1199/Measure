@@ -35,6 +35,7 @@ scope.onmessage = async (event: MessageEvent) => {
         const mask = result.segmentationMasks?.[0];
         const frame: Frame = {
           landmarks: result.landmarks[0] ?? [],
+          worldLandmarks: result.worldLandmarks[0] ?? [],
           width: bitmap.width,
           height: bitmap.height,
           timestamp,

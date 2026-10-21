@@ -521,9 +521,9 @@ export default function Studio() {
                   <Info size={18} />
                   <p>
                     This is an estimation tool, not a validated fitting
-                    instrument. Neckline, bicep, wrist and thigh require tape
-                    entry. Review all four photos and confirm the other
-                    estimates with a tape.
+                    instrument. All 12 measurements are attempted. Unresolved
+                    outlines need a clearer capture or tape entry. Review all
+                    four photos and confirm estimates with a tape.
                   </p>
                 </div>
                 <p className="muted">

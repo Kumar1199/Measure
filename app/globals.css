@@ -1,5 +1,19 @@
 @import "tailwindcss";
 
+.pose-example { margin: 12px 0; display: flex; align-items: center; gap: 20px; padding: 12px; border: 1px solid #52614a; border-radius: 8px; background: #172219; }
+.pose-example svg { display: block; width: 160px; height: 176px; flex-shrink: 0; }
+.pose-example figcaption { font-size: 13px; line-height: 1.6; color: #d2ddc9; }
+.pose-example.compact { border: 0; padding: 0; margin: 0; background: transparent; }
+.pose-example.compact svg { width: 90px; height: 99px; }
+.pose-inset { position: absolute; right: 10px; bottom: 52px; z-index: 5; pointer-events: none; }
+.pose-transition { position: absolute; bottom: 12px; left: 12px; right: 12px; padding: 10px; background: #1d2b17ed; color: #e4f3d3; text-align: center; z-index: 6; border-radius: 6px; }
+.review-estimates { margin: 24px 0; padding: 18px; border: 1px solid #52614a; border-radius: 8px; }
+.review-estimate-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; margin-top: 16px; }
+.review-estimate-grid > div { display: grid; gap: 6px; padding: 12px; background: #172219; }
+.review-estimate-grid small { line-height: 1.5; color: #b2bea8; }
+@media (max-width: 480px) { .review-estimate-grid { grid-template-columns: 1fr; } }
+@media (max-width: 480px) { .pose-example svg { width: 120px; height: 132px; } .pose-example { gap: 10px; } .pose-example.compact svg { width: 64px; height: 70px; } }
+
 .scan-stages {
   display: flex;
   flex-wrap: wrap;

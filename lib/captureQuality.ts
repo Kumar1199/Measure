@@ -22,6 +22,7 @@ export function torsoAnchors(frame: Frame, side: boolean) {
 }
 
 export const defaultLevels: CaptureLevels = {
+  neck: -0.12,
   chest: 0.24,
   belly: 0.72,
   waist: 0.88,
@@ -35,7 +36,7 @@ export function levelY(
 ) {
   const { shoulder, hip } = torsoAnchors(capture, side);
   return (
-    shoulder.y + (hip.y - shoulder.y) * (capture.levels ?? defaultLevels)[key]
+    shoulder.y + (hip.y - shoulder.y) * ((capture.levels ?? defaultLevels)[key] ?? defaultLevels.neck!)
   );
 }
 

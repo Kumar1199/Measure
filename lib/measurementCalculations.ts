@@ -8,8 +8,10 @@ import type {
   ScanResult,
 } from "./types";
 import { defaultPoints, measurementCatalog } from "./measurementCatalog";
-import { bodyReference } from "./bodyReference";
+import { bodyReference, visibleSideIndices } from "./bodyReference";
 import { defaultLevels, median, torsoAnchors } from "./captureQuality";
+import { limbSlice, limbIsIsolated } from "./silhouette";
+import { projectionRatio, projectionDiagnostics, sleeveIndices, armLengthRatioToFront } from "./projectionQuality";
 
 function reviewedPoint(c: Capture, key: string, view: View): Point {
   return c.points?.[key] ?? defaultPoints(c, view)[key];
@@ -26,26 +28,41 @@ function singleMeasurements(
   const length = (c: Capture, a: Point, b: Point, isSide = false) =>
     Math.hypot((a.x - b.x) * c.width, (a.y - b.y) * c.height) *
     scale(c, isSide);
-  const circumference = (key: "chest" | "belly" | "waist" | "hip") => {
+  const circumference = (key: "neck" | "chest" | "belly" | "waist" | "hip") => {
     if (pair.severeMismatch) return null;
     const widths = [front, side].map((c, i) => {
       const { shoulder, hip } = torsoAnchors(c, i === 1);
-      const t = (c.levels ?? defaultLevels)[key];
+      const t = (c.levels ?? defaultLevels)[key] ?? defaultLevels.neck!;
       const y = shoulder.y + (hip.y - shoulder.y) * t;
       const x = shoulder.x + (hip.x - shoulder.x) * t;
       const slice = robustContourSlice(c, y, x);
-      if (!slice || (i === 1 && armObscuresSlice(c, y, slice))) return null;
+      if (!slice || (slice.right-slice.left)*c.mask!.width<8 || (key!=="neck" && armObscuresSlice(c,y,slice,i===1))) return null;
       return (slice.right - slice.left) * c.width * scale(c, i === 1);
     });
     return widths[0] && widths[1]
       ? ellipsePerimeter(widths[0], widths[1])
       : null;
   };
+  const near=visibleSideIndices(side.landmarks);
+  const pairedLimb=(a:number,b:number,t:number)=>{
+    if(pair.reviewRequired)return null;
+    const slices=[front,side].map((c,i)=>{
+      const ratio=projectionRatio(c,a,b);
+      if(ratio!==null&&ratio<0.92)return null;
+      const slice=limbSlice(c,a,b,t,i===1);
+      return slice&&limbIsIsolated(c,a,b,t,slice.widthPixels)?slice.widthPixels*scale(c,i===1):null;
+    });
+    return slices[0]&&slices[1]?ellipsePerimeter(slices[0],slices[1]):null;
+  };
   const backA = reviewedPoint(back, "shoulderA", "back"),
     backB = reviewedPoint(back, "shoulderB", "back");
   const a = reviewedPoint(arm, "shoulder", "arm"),
     e = reviewedPoint(arm, "elbow", "arm"),
     w = reviewedPoint(arm, "wrist", "arm");
+  const [as,ae,aw]=sleeveIndices(arm);
+  const sleeveProjection=[projectionRatio(arm,as,ae),projectionRatio(arm,ae,aw)].every(r=>r===null||r>=0.92);
+  const compared=armLengthRatioToFront(front,arm);
+  const shoulderProjection=projectionRatio(back,11,12);
   const sideTorso = torsoAnchors(side, true);
   const waistband = (side.levels ?? defaultLevels).waist;
   const waistbandPoint = {
@@ -58,12 +75,12 @@ function singleMeasurements(
   };
   // A selected hem is a design decision; only its projected length is estimated.
   const values: Record<string, number | null> = {
-    neck: null,
+    neck: circumference("neck"),
     chest: circumference("chest"),
-    shoulder: length(back, backA, backB),
-    sleeve: length(arm, a, e) + length(arm, e, w),
-    bicep: null,
-    wrist: null,
+    shoulder: shoulderProjection===null||shoulderProjection>=0.95?length(back, backA, backB):null,
+    sleeve: sleeveProjection&&(compared===null||compared>=0.85)?length(arm, a, e) + length(arm, e, w):null,
+    bicep: pairedLimb(near[0],near[1],0.5),
+    wrist: pairedLimb(near[1],near[2],0.94),
     belly: circumference("belly"),
     hip: circumference("hip"),
     jacketLength:
@@ -77,21 +94,21 @@ function singleMeasurements(
       Math.abs(waistbandPoint.y - reviewedPoint(side, "pantHem", "side").y) *
       side.height *
       scale(side, true),
-    thigh: null,
+    thigh: pairedLimb(near[3],near[4],0.32),
     waist: circumference("waist"),
   };
   const methods: Record<string, string> = {
-    neck: "Tape required: full-body neck contours are too small and collar-obscured for reliable circumference.",
+    neck: "Matched front/side neckline contours; ellipse estimate. Remove collars and hair from the neckline. If unresolved, retake with a clearer outline or enter a tape value.",
     bicep:
-      "Tape required: one front diameter does not establish upper-arm circumference.",
+      "Paired perpendicular front/side upper-arm contours on the same near-side arm; ellipse estimate. Unresolved or torso-merged contours need a retake or tape value.",
     wrist:
-      "Tape required: full-body images cannot resolve wrist circumference reliably.",
+      "Paired perpendicular front/side wrist contours on the same near-side arm; ellipse estimate. At least eight mask pixels across each diameter required. Unresolved cuffs/watch/contours need a retake or tape value.",
     thigh:
-      "Tape required: overlapping legs do not provide independent thigh depth.",
+      "Paired front/side upper-thigh contours; ellipse estimate. Both legs must be visibly separated. Occluded or merged legs need a retake or tape value.",
     shoulder:
-      "Reviewed back shoulder tips; straight image-plane span, not a surface tape path.",
+      "Local shoulder-outline proposals reviewed on the back photo; straight projected span, not a surface tape path. Retake if the back is rotated or confirm the anatomical tips manually.",
     sleeve:
-      "Reviewed shoulder–elbow–cuff path in the dedicated sleeve view; projection can shorten an arm angled toward the camera.",
+      "Reviewed shoulder–elbow–cuff path. Model-depth and front-view length checks reject a foreshortened arm; retake with the arm sideways if rejected. Depth is a quality signal, not a tape scale.",
     jacketLength:
       "User-selected jacket hem from side-neck/high-shoulder point. Vertical projection; verify over-chest tape length.",
     pantOutseam:
@@ -107,15 +124,14 @@ function singleMeasurements(
       category: item.category,
       valueCm: valid ? value : null,
       status: valid ? "estimate" : "manual",
-      method:
-        methods[item.key] ??
+      method: (!valid?"Unresolved: retake the relevant view or enter a tape value. ":"") + (methods[item.key] ??
         "Reviewed matching front and side levels; robust contours with an ellipse approximation. " +
           (!valid
             ? "Unclear contour, arm overlap or mismatched views: enter a tape measurement. "
             : "") +
           (pair.reviewRequired
             ? "View calibration differs; confirm with a tape."
-            : "Confirm with a tape before cutting."),
+            : "Confirm with a tape before cutting.")),
     };
   });
 }
@@ -126,8 +142,8 @@ export function validateReview(captures: CaptureSet) {
     if (!c) throw new Error(`Capture the ${view} view before calculating.`);
     const levels = c.levels ?? defaultLevels;
     if (
-      !Object.values(levels).every(
-        (v) => Number.isFinite(v) && v >= 0.05 && v <= 1.4,
+      !Object.entries(levels).every(
+        ([key,v]) => Number.isFinite(v) && v >= (key==="neck"?-0.35:0.05) && v <= (key==="neck"?-0.02:1.4),
       ) ||
       levels.chest >= levels.belly ||
       levels.chest >= levels.waist ||
@@ -303,6 +319,9 @@ export function createResult(
             levels: c.levels,
             points: c.points,
             heightOffsets: c.heightOffsets,
+            frameSize: {width:c.width,height:c.height},
+            calibrationSpan: (()=>{const k=calibrate(c,profile.heightCm,view==="side");return {crown:k.crown,heel:k.heel,cmPerPixel:k.scale};})(),
+            projection: projectionDiagnostics(c),
           },
         ]),
       ),
@@ -391,6 +410,7 @@ export function armObscuresSlice(
   c: Capture,
   y: number,
   slice: { left: number; right: number },
+  side = true,
 ) {
   const { crown, heel } = bodyReference(c, true);
   const radius = (((heel ?? 1) - (crown ?? 0)) * 0.025 * c.height) / c.width;
@@ -410,6 +430,11 @@ export function armObscuresSlice(
     const t = (y - p.y) / (q.y - p.y);
     if (t < 0.15 || t > 1) return false;
     const x = p.x + (q.x - p.x) * t;
+    if(!side) {
+      // A front torso run containing an arm center is already merged, even
+      // when that center is not close to the outer edge of the merged run.
+      return x>slice.left && x<slice.right;
+    }
     return (
       Math.min(Math.abs(x - slice.left), Math.abs(x - slice.right)) < radius
     );

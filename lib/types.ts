@@ -9,6 +9,7 @@ export type Landmark = { x: number; y: number; z?: number; visibility: number };
 export type Mask = { data: Float32Array; width: number; height: number };
 export type Frame = {
   landmarks: Landmark[];
+  worldLandmarks?: Landmark[];
   mask?: Mask;
   width: number;
   height: number;
@@ -17,6 +18,7 @@ export type Frame = {
   people: number;
 };
 export type CaptureLevels = {
+  neck?: number;
   chest: number;
   belly: number;
   waist: number;
@@ -84,6 +86,9 @@ export type ScanResult = {
           levels?: CaptureLevels;
           points?: ReviewPoints;
           heightOffsets?: Capture["heightOffsets"];
+          frameSize?: { width: number; height: number };
+          calibrationSpan?: { crown: number; heel: number; cmPerPixel: number };
+          projection?: { shoulder: number | null; upperArm: number | null; forearm: number | null };
         }
       >
     >;

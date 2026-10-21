@@ -8,15 +8,17 @@ import {
   pointLabels,
   viewLabels,
 } from "@/lib/measurementCatalog";
-import { validateReview, calibrate } from "@/lib/measurementCalculations";
+import { validateReview, calibrate, calculateMeasurements } from "@/lib/measurementCalculations";
 
 const labels: Record<keyof CaptureLevels, string> = {
+  neck: "Neckline",
   chest: "Chest",
   belly: "Belly",
   waist: "Trouser waistband",
   hip: "Fullest hip / seat",
 };
 const colors = {
+  neck: "#efb9a8",
   chest: "#b1d0b5",
   belly: "#f1c38a",
   waist: "#8fdde2",
@@ -50,9 +52,11 @@ export function CaptureReview({
     ]),
   ) as CaptureSet;
   let error = "";
+  let preview: ReturnType<typeof calculateMeasurements> = [];
   try {
     validateReview(reviewed);
     views.forEach((v) => calibrate(reviewed[v], heightCm, v === "side"));
+    preview=calculateMeasurements(reviewed,{heightCm,unit:"cm",gender:"Unisex"});
   } catch (e) {
     error = e instanceof Error ? e.message : "Review capture geometry.";
   }
@@ -71,10 +75,11 @@ export function CaptureReview({
         body for scale.
       </p>
       <p>
-        Match chest, belly, trouser waistband and fullest hip levels between
+        Match neckline, chest, belly, trouser waistband and fullest hip levels between
         front and side. Belly and waistband are independent. Keep fitted
         clothing, relaxed breathing and clear torso outlines.
       </p>
+      <p>Shoulder dots are outline proposals, not confirmed anatomical tips. Check the outside shoulder tips and sleeve cuff endpoint carefully. Default positions alone do not verify placement.</p>
       <div className="capture-review-grid">
         {views.map((view) => {
           const capture = reviewed[view],
@@ -230,10 +235,10 @@ export function CaptureReview({
                       aria-label={
                         viewLabels[view] + " " + labels[key] + " level"
                       }
-                      min={key === "chest" ? 0.05 : key === "hip" ? 0.8 : 0.4}
-                      max={key === "chest" ? 0.55 : key === "hip" ? 1.4 : 1.2}
+                      min={key === "neck" ? -0.35 : key === "chest" ? 0.05 : key === "hip" ? 0.8 : 0.4}
+                      max={key === "neck" ? -0.02 : key === "chest" ? 0.55 : key === "hip" ? 1.4 : 1.2}
                       step="0.01"
-                      value={levels[key]}
+                      value={levels[key] ?? defaultLevels.neck}
                       onChange={(e) =>
                         update(view, {
                           levels: { ...levels, [key]: Number(e.target.value) },
@@ -284,6 +289,7 @@ export function CaptureReview({
         })}
       </div>
       {error && <p role="alert">{error}</p>}
+      {!!preview.length && <div className="review-estimates"><h2>Live estimates in centimeters</h2><p>Check photo placement. Stability does not establish accuracy.</p><div className="review-estimate-grid">{preview.map(row=><div key={row.key}><strong>{row.name}</strong><span>{row.valueCm===null?"Needs clearer capture / tape":row.valueCm.toFixed(1)+" cm"}</span>{row.valueCm===null&&<small>{row.method}</small>}</div>)}</div></div>}
       <label className="review-confirm">
         <input
           type="checkbox"
@@ -312,9 +318,7 @@ export function CaptureReview({
         </button>
       </div>
       <p>
-        Neckline, bicep, wrist and thigh use guided tape entry. Other
-        measurements remain camera estimates and need tape confirmation before
-        cutting.
+        All 12 measurements are attempted from the images. Small, obscured or merged neck/limb contours still need a clearer capture or tape entry. Confirm estimates with a tape before cutting.
       </p>
     </section>
   );

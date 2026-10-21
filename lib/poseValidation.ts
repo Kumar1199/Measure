@@ -1,11 +1,13 @@
 import type { Frame, Landmark, Validation } from "./types";
 import { bodyReference } from "./bodyReference";
 import type { View } from "./types";
+import { projectionRatio, sleeveIndices, armLengthRatioToFront } from "./projectionQuality";
 
 export function validateView(
   frame: Frame,
   view: View,
   previous?: Frame,
+  referenceFront?: Frame,
 ): Validation {
   const base = validatePose(frame, view === "side", previous);
   if (view === "front" || view === "side" || frame.landmarks.length < 33)
@@ -34,6 +36,8 @@ export function validateView(
       (Math.abs(l[11].x - l[12].x) * frame.width) / frame.height > span * 0.14,
   });
   if (view === "back") {
+    const ratio = projectionRatio(frame,11,12);
+    checks.push({ label: "Back not rotated away", valid: ratio === null || ratio >= 0.95 });
     checks.push({
       label: "Arms relaxed beside body",
       valid: [
@@ -53,7 +57,11 @@ export function validateView(
         span * 0.09,
     });
   } else {
-    const [s, e, w] = l[11].x < l[12].x ? [11, 13, 15] : [12, 14, 16];
+    const [s, e, w] = sleeveIndices(frame);
+    const upperProjection = projectionRatio(frame,s,e), lowerProjection = projectionRatio(frame,e,w);
+    checks.push({label:"Arm in the camera plane", valid: [upperProjection,lowerProjection].every(r => r === null || r >= 0.92)});
+    const compared=referenceFront?armLengthRatioToFront(referenceFront,frame):null;
+    checks.push({label:"Sleeve length consistent with front",valid:compared===null||compared>=0.85});
     const bend = angle(l[s], l[e], l[w], frame.width / frame.height);
     checks.push({
       label: "Sleeve arm visible and slightly bent",
@@ -80,7 +88,11 @@ export function validateView(
   return {
     checks,
     valid: !failed,
-    message: !failed
+    message: failed?.label === "Arm in the camera plane" || failed?.label === "Sleeve length consistent with front"
+      ? "Your arm points toward or away from the camera, which shortens the sleeve measurement. Move your elbow and wrist sideways, like the picture."
+      : failed?.label === "Back not rotated away"
+        ? "Square your back to the camera. One shoulder is closer to the lens, which shortens shoulder width."
+      : !failed
       ? "Hold still for this view."
       : !base.valid && base.checks.find((c) => !c.valid)?.label === failed.label
         ? base.message
