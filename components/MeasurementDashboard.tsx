@@ -8,10 +8,10 @@ import {
   Info,
   Pencil,
   RotateCcw,
-  Ruler,
 } from "lucide-react";
-import { convert, fitProfiles } from "@/lib/measurementCalculations";
+import { convert, confirmMeasurement } from "@/lib/measurementCalculations";
 import type { Measurement, ScanResult, Unit } from "@/lib/types";
+import { measurementCatalog } from "@/lib/measurementCatalog";
 import { BodyGuide } from "./BodyGuide";
 export function MeasurementDashboard({
   result,
@@ -28,15 +28,12 @@ export function MeasurementDashboard({
   const [editing, setEditing] = useState<number | null>(null),
     [input, setInput] = useState("");
   const format = (m: Measurement) =>
-    m.valueCm === null
-      ? "—"
-      : (m.degrees ? m.valueCm : convert(m.valueCm, unit)).toFixed(1);
+    m.valueCm === null ? "—" : convert(m.valueCm, unit).toFixed(1);
   const exportData = () => ({
-    schemaVersion: 1,
+    schemaVersion: 2,
     ...result,
     measurements,
     outputUnit: unit,
-    fitAllowancesCm: fitProfiles[result.profile.gender],
     disclaimer:
       "Camera estimates are not validated for cutting. Confirm critical dimensions with a tape. Null values require manual input.",
   });
@@ -67,46 +64,23 @@ export function MeasurementDashboard({
   };
   const save = (m: Measurement) => {
     const parsed = Number(input),
-      value = m.degrees ? parsed : unit === "in" ? parsed * 2.54 : parsed;
+      value = unit === "in" ? parsed * 2.54 : parsed;
     if (
       !input.trim() ||
       !Number.isFinite(value) ||
-      value < (m.degrees ? 0 : 0.1) ||
-      value > (m.degrees ? 90 : 300)
+      value < 0.1 ||
+      value > 300
     ) {
       setNotice(
         "Enter a valid positive measurement (up to 300 cm), or an angle from 0–90°.",
       );
       return;
     }
-    setMeasurements((old) => {
-      const next = old.map((row) =>
-        row.id === m.id
-          ? {
-              ...row,
-              valueCm: value,
-              status: "reference" as const,
-              method: "Manually entered / confirmed by user.",
-            }
-          : row,
-      );
-      if (m.id === 27 || m.id === 28) {
-        const a = next.find((r) => r.id === 27)!,
-          b = next.find((r) => r.id === 28)!;
-        if (a.valueCm !== null && b.valueCm !== null)
-          return next.map((row) =>
-            row.id === 29
-              ? {
-                  ...row,
-                  valueCm: a.valueCm! + b.valueCm!,
-                  status: "reference" as const,
-                  method: "Sum of manually entered front and back rise.",
-                }
-              : row,
-          );
-      }
-      return next;
-    });
+    setMeasurements((old) =>
+      old.map((row) =>
+        row.id === m.id ? confirmMeasurement(row, value) : row,
+      ),
+    );
     setEditing(null);
     setNotice("Measurement updated.");
   };
@@ -126,7 +100,7 @@ export function MeasurementDashboard({
           <p>
             {result.demo
               ? "Explore a synthetic sample. These are not your body measurements."
-              : "Your two-view scan is complete. Review and confirm your measurements."}
+              : "Your four-view scan is complete. Review and confirm your measurements."}
           </p>
         </div>
         <button className="button secondary no-print" onClick={onReset}>
@@ -146,16 +120,16 @@ export function MeasurementDashboard({
               {convert(result.profile.heightCm, unit).toFixed(1)}{" "}
               <small>{unit}</small>
             </strong>
-            <span>Calibrated height</span>
+            <span>Entered height reference</span>
           </div>
         </div>
         <div className="result-stat">
           <span>MEASUREMENTS</span>
-          <strong>40</strong>
-          <p>A complete tailoring checklist</p>
+          <strong>12</strong>
+          <p>Your selected tailoring measurements</p>
         </div>
         <div className="result-stat">
-          <span>TO CONFIRM MANUALLY</span>
+          <span>NEEDS TAPE ENTRY</span>
           <strong>{manual.toString().padStart(2, "0")}</strong>
           <p>Fill in the missing dimensions below</p>
         </div>
@@ -291,6 +265,29 @@ export function MeasurementDashboard({
                       : "Confirmed / entered"}
               </span>
               <p>{m.method}</p>
+              <details>
+                <summary>How to measure {m.name.toLowerCase()}</summary>
+                <p>
+                  {measurementCatalog.find((item) => item.key === m.key)?.guide}
+                </p>
+              </details>
+              {m.tapeValueCm !== undefined && (
+                <p className="comparison-note">
+                  Original camera estimate:{" "}
+                  {m.cameraEstimateCm == null
+                    ? "Unavailable"
+                    : convert(m.cameraEstimateCm, unit).toFixed(1) + " " + unit}
+                  . Tape / entered: {convert(m.tapeValueCm, unit).toFixed(1)}{" "}
+                  {unit}.
+                  {m.differenceCm != null && (
+                    <>
+                      {" "}
+                      Difference (camera ? tape):{" "}
+                      {convert(m.differenceCm, unit).toFixed(1)} {unit}.
+                    </>
+                  )}
+                </p>
+              )}
             </div>
             <button
               className="icon-button no-print"
@@ -304,20 +301,6 @@ export function MeasurementDashboard({
             </button>
           </div>
         ))}
-      </div>
-      <div className="ease-panel">
-        <Ruler size={20} />
-        <div>
-          <strong>{result.profile.gender} fit allowances</strong>
-          <p>
-            Suggested pattern starting points: chest +
-            {fitProfiles[result.profile.gender].chestEase} cm · waist +
-            {fitProfiles[result.profile.gender].waistEase} cm · hip +
-            {fitProfiles[result.profile.gender].hipEase} cm · rise +
-            {fitProfiles[result.profile.gender].riseAllowance} cm. Apply and
-            refine during fitting; these are not added to the values above.
-          </p>
-        </div>
       </div>
       <div className="export-bar no-print">
         <span>

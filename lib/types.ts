@@ -4,8 +4,6 @@ export type Profile = {
   heightCm: number;
   unit: Unit;
   gender: Gender;
-  shirtLengthCm: number;
-  shoeClearanceCm: number;
 };
 export type Landmark = { x: number; y: number; z?: number; visibility: number };
 export type Mask = { data: Float32Array; width: number; height: number };
@@ -18,7 +16,16 @@ export type Frame = {
   brightness: number;
   people: number;
 };
-export type CaptureLevels = { chest: number; waist: number; hip: number };
+export type CaptureLevels = {
+  chest: number;
+  belly: number;
+  waist: number;
+  hip: number;
+};
+export type View = "front" | "side" | "back" | "arm";
+export type CaptureSet = Record<View, Capture>;
+export type Point = { x: number; y: number };
+export type ReviewPoints = Record<string, Point>;
 export type Capture = Frame & {
   image: string;
   // Recent valid observations, retained only in memory. No extra photos.
@@ -26,6 +33,7 @@ export type Capture = Frame & {
   // Fractions of shoulder-to-hip distance, transferable across stable frames.
   levels?: CaptureLevels;
   heightOffsets?: { crown: number; heel: number };
+  points?: ReviewPoints;
 };
 export type CaptureState =
   | "IDLE"
@@ -41,12 +49,16 @@ export type Check = { label: string; valid: boolean };
 export type Validation = { valid: boolean; message: string; checks: Check[] };
 export type Measurement = {
   id: number;
+  key: string;
   name: string;
   category: "upper" | "lower" | "full";
   valueCm: number | null;
   status: "reference" | "estimate" | "manual" | "design";
   method: string;
   degrees?: boolean;
+  cameraEstimateCm?: number | null;
+  tapeValueCm?: number;
+  differenceCm?: number | null;
 };
 export type ScanResult = {
   measurements: Measurement[];
@@ -64,5 +76,16 @@ export type ScanResult = {
       front?: Capture["heightOffsets"];
       side?: Capture["heightOffsets"];
     };
+    views?: Partial<
+      Record<
+        View,
+        {
+          observations: number;
+          levels?: CaptureLevels;
+          points?: ReviewPoints;
+          heightOffsets?: Capture["heightOffsets"];
+        }
+      >
+    >;
   };
 };

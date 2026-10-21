@@ -8,153 +8,185 @@ import {
   ellipsePerimeter,
   assessCapturePair,
   createResult,
+  confirmMeasurement,
+  validateReview,
   robustContourSlice,
   armObscuresSlice,
 } from "../lib/measurementCalculations";
 import { bodyReference } from "../lib/bodyReference";
 import { collectStableFrames, defaultLevels } from "../lib/captureQuality";
 import { syntheticCapture } from "../lib/demo";
-import { angle, validatePose } from "../lib/poseValidation";
-import type { Profile } from "../lib/types";
+import { angle, validatePose, validateView } from "../lib/poseValidation";
+import type { Profile, CaptureSet } from "../lib/types";
 import { scaledCapture } from "./fixtures";
+import { defaultPoints, measurementCatalog } from "../lib/measurementCatalog";
+
+const fixtureSet = (): CaptureSet => ({
+  front: syntheticCapture(),
+  side: syntheticCapture(true),
+  back: syntheticCapture(),
+  arm: syntheticCapture(),
+});
+const row = (captures: CaptureSet, key: string, heightCm = 175) =>
+  calculateMeasurements(captures, { ...profile, heightCm }).find(
+    (m) => m.key === key,
+  )!;
+
+describe("Twelve-measurement specification", () => {
+  it("returns only the twelve requested fields with stable keys", () => {
+    const result = createResult(fixtureSet(), profile);
+    expect(result.measurements.map((m) => m.name)).toEqual([
+      "Neckline",
+      "Chest",
+      "Shoulder",
+      "Sleeve",
+      "Bicep",
+      "Wrist",
+      "Belly",
+      "Hip",
+      "Jacket Length",
+      "Pant Outseam",
+      "Thigh",
+      "Waist",
+    ]);
+    expect(new Set(result.measurements.map((m) => m.key)).size).toBe(12);
+    expect(result.measurements.map((m) => m.key)).toEqual(
+      measurementCatalog.map((m) => m.key),
+    );
+  });
+  it("never invents single-diameter neck or limb circumferences", () => {
+    for (const key of ["neck", "bicep", "wrist", "thigh"])
+      expect(row(fixtureSet(), key).valueCm).toBeNull();
+  });
+  it("uses independent belly and waistband levels", () => {
+    const c = fixtureSet();
+    const belly = row(c, "belly").valueCm;
+    const outseam = row(c, "pantOutseam").valueCm!;
+    c.front.levels = { ...defaultLevels, waist: 0.95 };
+    c.side.levels = { ...defaultLevels, waist: 0.95 };
+    expect(row(c, "belly").valueCm).toBe(belly);
+    expect(row(c, "pantOutseam").valueCm).toBeLessThan(outseam);
+    c.front.levels.belly = 0.98; // Belly can be below the waistband.
+    expect(() => validateReview(c)).not.toThrow();
+  });
+  it("uses back endpoints for shoulder rather than the front A-pose", () => {
+    const c = fixtureSet();
+    const before = row(c, "shoulder").valueCm!;
+    c.front.landmarks[11].x -= 0.05;
+    expect(row(c, "shoulder").valueCm).toBe(before);
+    c.back.points = defaultPoints(c.back, "back");
+    c.back.points.shoulderA.x -= 0.05;
+    expect(row(c, "shoulder").valueCm).toBeGreaterThan(before);
+  });
+  it("uses dedicated sleeve endpoints and chosen jacket/trouser hems", () => {
+    const c = fixtureSet();
+    const sleeve = row(c, "sleeve").valueCm!;
+    c.arm.points = defaultPoints(c.arm, "arm");
+    c.arm.points.wrist.y += 0.04;
+    expect(row(c, "sleeve").valueCm).toBeGreaterThan(sleeve);
+    const jacket = row(c, "jacketLength").valueCm!;
+    c.front.points = defaultPoints(c.front, "front");
+    c.front.points.jacketHem.y += 0.03;
+    expect(row(c, "jacketLength").valueCm).toBeGreaterThan(jacket);
+    const pant = row(c, "pantOutseam").valueCm!;
+    c.side.points = defaultPoints(c.side, "side");
+    c.side.points.pantHem.y -= 0.03;
+    expect(row(c, "pantOutseam").valueCm).toBeLessThan(pant);
+  });
+  it("rejects invalid levels, coordinates and inverted hems", () => {
+    const c = fixtureSet();
+    c.front.levels = { ...defaultLevels, chest: 1.1 };
+    expect(() => calculateMeasurements(c, profile)).toThrow("Chest must");
+    c.front.levels = { ...defaultLevels };
+    c.front.points = defaultPoints(c.front, "front");
+    c.front.points.jacketHem.y = 0.1;
+    expect(() => calculateMeasurements(c, profile)).toThrow("jacket hem");
+    c.front.points.jacketHem.y = NaN;
+    expect(() => calculateMeasurements(c, profile)).toThrow("endpoints");
+  });
+  it("preserves camera estimates across repeated tape corrections", () => {
+    const initial = {
+      ...row(fixtureSet(), "chest"),
+      valueCm: 100,
+      status: "estimate" as const,
+    };
+    const first = confirmMeasurement(initial, 90),
+      second = confirmMeasurement(first, 92);
+    expect(second.cameraEstimateCm).toBe(100);
+    expect(second.tapeValueCm).toBe(92);
+    expect(second.differenceCm).toBe(8);
+    expect(second.valueCm).toBe(92);
+    expect(
+      confirmMeasurement(row(fixtureSet(), "neck"), 38).cameraEstimateCm,
+    ).toBeNull();
+    expect(() => confirmMeasurement(initial, NaN)).toThrow();
+  });
+  it("calibrates camera resolution independently and scales with entered height", () => {
+    const c = fixtureSet();
+    const before = row(c, "chest").valueCm!;
+    c.side.width *= 2;
+    c.side.height *= 2;
+    expect(row(c, "chest").valueCm).toBeCloseTo(before, 6);
+    expect(
+      row(c, "shoulder", 192.5).valueCm! / row(c, "shoulder").valueCm!,
+    ).toBeCloseTo(1.1);
+  });
+  it("flags mismatched views but preserves standalone lengths", () => {
+    const c = fixtureSet();
+    c.side = scaledCapture(c.side, 0.8);
+    expect(createResult(c, profile).calibration?.reviewRequired).toBe(true);
+    c.side = scaledCapture(syntheticCapture(true), 0.6);
+    for (const key of ["chest", "belly", "waist", "hip"])
+      expect(row(c, key).valueCm).toBeNull();
+    expect(row(c, "shoulder").valueCm).toBeGreaterThan(0);
+  });
+  it("ignores hidden side anchors when computing torso levels", () => {
+    const c = fixtureSet();
+    [12, 14, 16, 24, 26, 28, 30].forEach(
+      (i) => (c.side.landmarks[i].visibility = 0.1),
+    );
+    const before = row(c, "chest").valueCm;
+    c.side.landmarks[12].y = 0.1;
+    c.side.landmarks[24].y = 0.8;
+    expect(row(c, "chest").valueCm).toBe(before);
+  });
+  it("uses median observations and withholds unstable shoulder measurements", () => {
+    const c = fixtureSet();
+    Object.entries(c).forEach(
+      ([view, capture]) =>
+        (capture.samples = Array.from({ length: 5 }, () =>
+          syntheticCapture(view === "side"),
+        )),
+    );
+    const expected = row(c, "shoulder").valueCm;
+    c.back.samples![0].landmarks[11].x -= 0.1;
+    expect(row(c, "shoulder").valueCm).toBe(expected);
+    expect(row(c, "shoulder").method).toContain("Median of 5");
+    c.back.samples!.forEach((f, i) => (f.landmarks[11].x = 0.37 - i * 0.025));
+    expect(row(c, "shoulder").valueCm).toBeNull();
+  });
+  it("validates sleeve bend separately from front A-pose", () => {
+    const c = syntheticCapture();
+    c.landmarks[15] = { x: 0.22, y: 0.56, visibility: 1 };
+    expect(validateView(c, "arm").valid).toBe(true);
+    const previous = structuredClone(c);
+    previous.landmarks[15].x -= 0.04;
+    expect(
+      validateView(c, "arm", previous).checks.find(
+        (check) => check.label === "Sleeve arm held still",
+      )?.valid,
+    ).toBe(false);
+    c.landmarks[15] = { x: 0.15, y: 0.55, visibility: 1 };
+    expect(validateView(c, "arm").valid).toBe(false);
+    expect(validateView(syntheticCapture(true), "back").valid).toBe(false);
+  });
+});
 const profile: Profile = {
   heightCm: 175,
   unit: "cm",
   gender: "Unisex",
-  shirtLengthCm: 75,
-  shoeClearanceCm: 2,
 };
-describe("Measurement robustness", () => {
-  it("uses reviewed head and floor endpoints for scale and rejects invalid offsets", () => {
-    const frame = syntheticCapture();
-    const before = calibrate(frame, 175);
-    frame.heightOffsets = { crown: 0.01, heel: 0.02 };
-    const after = calibrate(frame, 175);
-    expect(after.crown).toBeCloseTo(before.crown + 0.01);
-    expect(after.heel).toBeCloseTo(before.heel + 0.02);
-    expect(after.scale).toBeLessThan(before.scale);
-    frame.heightOffsets.heel = NaN;
-    expect(() => calibrate(frame, 175)).toThrow("Invalid height");
-  });
-  it("ignores isolated foreground above the crown", () => {
-    const frame = syntheticCapture();
-    const expected = bodyReference(frame).crown;
-    for (let x = 185; x < 215; x++) frame.mask!.data[12 * 400 + x] = 1;
-    expect(bodyReference(frame).crown).toBe(expected);
-  });
-  it("does not let a single wide mask row inflate a torso width", () => {
-    const frame = syntheticCapture();
-    const before = robustContourSlice(frame, 0.35, 0.5)!;
-    for (let x = 80; x < 320; x++) frame.mask!.data[210 * 400 + x] = 1;
-    const after = robustContourSlice(frame, 0.35, 0.5)!;
-    expect(after.right - after.left).toBeCloseTo(before.right - before.left, 2);
-  });
-  it("rejects boundaries whose location depends strongly on mask confidence", () => {
-    const frame = syntheticCapture();
-    for (let y = 207; y <= 213; y++)
-      for (let x = 120; x <= 280; x++)
-        frame.mask!.data[y * 400 + x] = x > 160 && x < 240 ? 1 : 0.6;
-    expect(robustContourSlice(frame, 0.35, 0.5)).toBeNull();
-  });
-  it("detects an arm touching a side contour boundary", () => {
-    const frame = syntheticCapture(true);
-    [12, 14, 16].forEach((i) => (frame.landmarks[i].visibility = 0.1));
-    frame.landmarks[13] = { x: 0.6, y: 0.3, visibility: 1 };
-    frame.landmarks[15] = { x: 0.6, y: 0.6, visibility: 1 };
-    expect(armObscuresSlice(frame, 0.45, { left: 0.4, right: 0.61 })).toBe(
-      true,
-    );
-    expect(armObscuresSlice(frame, 0.45, { left: 0.4, right: 0.5 })).toBe(
-      false,
-    );
-  });
-  it("ignores hidden far-side shoulder and hip jitter in circumference levels", () => {
-    const front = syntheticCapture(),
-      side = syntheticCapture(true);
-    [12, 14, 16, 24, 26, 28, 30].forEach(
-      (i) => (side.landmarks[i].visibility = 0.1),
-    );
-    const before = calculateMeasurements(front, side, profile);
-    side.landmarks[12].y = 0.1;
-    side.landmarks[24].y = 0.8;
-    const after = calculateMeasurements(front, side, profile);
-    expect(after[6].valueCm).toBe(before[6].valueCm);
-    expect(after[8].valueCm).toBe(before[8].valueCm);
-  });
-  it("resets burst history on bad frames, camera stalls, and scale changes", () => {
-    const a = { ...syntheticCapture(), timestamp: 1000 };
-    const b = { ...syntheticCapture(), timestamp: 1700 };
-    expect(collectStableFrames([a], b, false, true)).toHaveLength(2);
-    expect(collectStableFrames([a], b, false, false)).toHaveLength(0);
-    expect(
-      collectStableFrames([a], { ...b, timestamp: 4000 }, false, true),
-    ).toHaveLength(1);
-    expect(
-      collectStableFrames(
-        [a],
-        { ...scaledCapture(b, 0.8), timestamp: 1700 },
-        false,
-        true,
-      ),
-    ).toHaveLength(1);
-  });
-  it("uses the median of calibrated observations, suppressing a length outlier", () => {
-    const front = syntheticCapture(),
-      side = syntheticCapture(true);
-    front.samples = Array.from({ length: 5 }, () => syntheticCapture());
-    side.samples = Array.from({ length: 5 }, () => syntheticCapture(true));
-    front.samples[0].landmarks[11].x -= 0.1;
-    const rows = calculateMeasurements(front, side, profile);
-    expect(rows[2].valueCm).toBeCloseTo(
-      calculateMeasurements(
-        syntheticCapture(),
-        syntheticCapture(true),
-        profile,
-      )[2].valueCm!,
-      5,
-    );
-    expect(rows[2].method).toContain("Median of 5");
-  });
-  it("withholds unstable burst measurements instead of presenting an average", () => {
-    const front = syntheticCapture(),
-      side = syntheticCapture(true);
-    front.samples = Array.from({ length: 5 }, (_, i) => {
-      const frame = syntheticCapture();
-      frame.landmarks[11].x -= i * 0.025;
-      return frame;
-    });
-    side.samples = Array.from({ length: 5 }, () => syntheticCapture(true));
-    expect(calculateMeasurements(front, side, profile)[2].valueCm).toBeNull();
-  });
-  it("applies reviewed levels and rejects crossed lines", () => {
-    const front = syntheticCapture(),
-      side = syntheticCapture(true);
-    const before = calculateMeasurements(front, side, profile)[21].valueCm!;
-    front.levels = { ...defaultLevels, waist: 0.85 };
-    side.levels = { ...defaultLevels, waist: 0.85 };
-    expect(
-      calculateMeasurements(front, side, profile)[21].valueCm,
-    ).toBeGreaterThan(before);
-    front.levels.waist = 0.15;
-    expect(() => calculateMeasurements(front, side, profile)).toThrow(
-      "Place chest",
-    );
-  });
-  it("scales dimensions proportionally to entered height without changing angles", () => {
-    const a = calculateMeasurements(
-      syntheticCapture(),
-      syntheticCapture(true),
-      profile,
-    );
-    const b = calculateMeasurements(
-      syntheticCapture(),
-      syntheticCapture(true),
-      { ...profile, heightCm: 192.5 },
-    );
-    expect(b[2].valueCm! / a[2].valueCm!).toBeCloseTo(1.1, 8);
-    expect(b[5].valueCm).toBe(a[5].valueCm);
-  });
-});
+
 describe("Capture safety", () => {
   it("captures with valid CPU inference slower than 500 ms per frame", () => {
     let machine = {
@@ -246,59 +278,8 @@ describe("Capture safety", () => {
     expect(next.machine.state).toBe("PROCESSING");
   });
 });
-describe("Geometry and honest measurement output", () => {
-  it("keeps a completed scan when view sizes differ by 20%, with a review notice", () => {
-    const result = createResult(
-      syntheticCapture(),
-      scaledCapture(syntheticCapture(true), 0.8),
-      profile,
-    );
-    expect(result.measurements).toHaveLength(40);
-    expect(result.calibration?.reviewRequired).toBe(true);
-    expect(result.calibration?.severeMismatch).toBe(false);
-    expect(result.measurements.find((m) => m.id === 7)?.valueCm).not.toBeNull();
-    expect(result.measurements.find((m) => m.id === 7)?.method).toContain(
-      "confirm this circumference",
-    );
-  });
-  it("does not mistake a camera resolution change for a distance change", () => {
-    const front = syntheticCapture(),
-      side = syntheticCapture(true);
-    const doubled = { ...side, width: side.width * 2, height: side.height * 2 };
-    expect(assessCapturePair(front, doubled, 175).reviewRequired).toBe(false);
-    const a = calculateMeasurements(front, side, profile),
-      b = calculateMeasurements(front, doubled, profile);
-    expect(b.find((m) => m.id === 7)?.valueCm).toBeCloseTo(
-      a.find((m) => m.id === 7)!.valueCm!,
-      6,
-    );
-  });
-  it("preserves front-view lengths but withholds combined circumferences for a severe mismatch", () => {
-    const result = createResult(
-      syntheticCapture(),
-      scaledCapture(syntheticCapture(true), 0.6),
-      profile,
-    );
-    expect(result.calibration?.severeMismatch).toBe(true);
-    expect(
-      result.measurements.find((m) => m.id === 3)?.valueCm,
-    ).toBeGreaterThan(0);
-    for (const id of [2, 7, 8, 9, 10, 11, 25, 26]) {
-      expect(result.measurements.find((m) => m.id === id)?.valueCm).toBeNull();
-      expect(result.measurements.find((m) => m.id === id)?.status).toBe(
-        "manual",
-      );
-    }
-  });
-  it("still rejects an individually unusable side calibration", () => {
-    expect(() =>
-      createResult(
-        syntheticCapture(),
-        { ...syntheticCapture(true), mask: undefined },
-        profile,
-      ),
-    ).toThrow("body contour");
-  });
+
+describe("Geometry and pose safety", () => {
   it.each([true, false])(
     "accepts a complete side profile when the far side is occluded (left visible: %s)",
     (leftVisible) => {
@@ -407,31 +388,6 @@ describe("Geometry and honest measurement output", () => {
       ),
     ).toBeCloseTo(45);
   });
-  it("returns exactly 40 unique ordered measurement fields", () => {
-    const rows = calculateMeasurements(
-      syntheticCapture(),
-      syntheticCapture(true),
-      profile,
-    );
-    expect(rows).toHaveLength(40);
-    expect(rows.map((r) => r.id)).toEqual(
-      Array.from({ length: 40 }, (_, i) => i + 1),
-    );
-    expect(
-      rows.every((r) => r.valueCm === null || Number.isFinite(r.valueCm)),
-    ).toBe(true);
-    expect(rows[0].valueCm).toBe(175);
-    expect(rows[23].status).toBe("design");
-  });
-  it("does not invent hidden anatomical landmarks", () => {
-    const rows = calculateMeasurements(
-      syntheticCapture(),
-      syntheticCapture(true),
-      profile,
-    );
-    for (const id of [13, 14, 21, 27, 28, 29, 39, 40])
-      expect(rows.find((r) => r.id === id)?.valueCm).toBeNull();
-  });
   it("isolates one connected mask run instead of summing arms", () => {
     const c = syntheticCapture();
     const w = 100,
@@ -456,5 +412,68 @@ describe("Geometry and honest measurement output", () => {
   it("requires profile narrowing and front A-pose independently", () => {
     expect(validatePose(syntheticCapture(), true).valid).toBe(false);
     expect(validatePose(syntheticCapture(true), true).valid).toBe(true);
+  });
+});
+
+describe("Robust contours", () => {
+  it("uses reviewed head and floor endpoints for scale and rejects invalid offsets", () => {
+    const frame = syntheticCapture();
+    const before = calibrate(frame, 175);
+    frame.heightOffsets = { crown: 0.01, heel: 0.02 };
+    const after = calibrate(frame, 175);
+    expect(after.crown).toBeCloseTo(before.crown + 0.01);
+    expect(after.heel).toBeCloseTo(before.heel + 0.02);
+    expect(after.scale).toBeLessThan(before.scale);
+    frame.heightOffsets.heel = NaN;
+    expect(() => calibrate(frame, 175)).toThrow("Invalid height");
+  });
+  it("ignores isolated foreground above the crown", () => {
+    const frame = syntheticCapture();
+    const expected = bodyReference(frame).crown;
+    for (let x = 185; x < 215; x++) frame.mask!.data[12 * 400 + x] = 1;
+    expect(bodyReference(frame).crown).toBe(expected);
+  });
+  it("does not let a single wide mask row inflate a torso width", () => {
+    const frame = syntheticCapture();
+    const before = robustContourSlice(frame, 0.35, 0.5)!;
+    for (let x = 80; x < 320; x++) frame.mask!.data[210 * 400 + x] = 1;
+    const after = robustContourSlice(frame, 0.35, 0.5)!;
+    expect(after.right - after.left).toBeCloseTo(before.right - before.left, 2);
+  });
+  it("rejects boundaries whose location depends strongly on mask confidence", () => {
+    const frame = syntheticCapture();
+    for (let y = 207; y <= 213; y++)
+      for (let x = 120; x <= 280; x++)
+        frame.mask!.data[y * 400 + x] = x > 160 && x < 240 ? 1 : 0.6;
+    expect(robustContourSlice(frame, 0.35, 0.5)).toBeNull();
+  });
+  it("detects an arm touching a side contour boundary", () => {
+    const frame = syntheticCapture(true);
+    [12, 14, 16].forEach((i) => (frame.landmarks[i].visibility = 0.1));
+    frame.landmarks[13] = { x: 0.6, y: 0.3, visibility: 1 };
+    frame.landmarks[15] = { x: 0.6, y: 0.6, visibility: 1 };
+    expect(armObscuresSlice(frame, 0.45, { left: 0.4, right: 0.61 })).toBe(
+      true,
+    );
+    expect(armObscuresSlice(frame, 0.45, { left: 0.4, right: 0.5 })).toBe(
+      false,
+    );
+  });
+  it("resets burst history on bad frames, camera stalls, and scale changes", () => {
+    const a = { ...syntheticCapture(), timestamp: 1000 };
+    const b = { ...syntheticCapture(), timestamp: 1700 };
+    expect(collectStableFrames([a], b, false, true)).toHaveLength(2);
+    expect(collectStableFrames([a], b, false, false)).toHaveLength(0);
+    expect(
+      collectStableFrames([a], { ...b, timestamp: 4000 }, false, true),
+    ).toHaveLength(1);
+    expect(
+      collectStableFrames(
+        [a],
+        { ...scaledCapture(b, 0.8), timestamp: 1700 },
+        false,
+        true,
+      ),
+    ).toHaveLength(1);
   });
 });

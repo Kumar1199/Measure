@@ -19,15 +19,12 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { CameraViewport } from "@/components/CameraViewport";
-import { CaptureReview } from "@/components/CaptureReview";
+import { ScanWorkflow } from "@/components/ScanWorkflow";
 import { MeasurementDashboard } from "@/components/MeasurementDashboard";
-import { BodyGuide } from "@/components/BodyGuide";
 import { createResult } from "@/lib/measurementCalculations";
 import { demoResult } from "@/lib/demo";
 import type {
-  Capture,
-  CaptureState,
+  CaptureSet,
   Gender,
   Profile,
   ScanResult,
@@ -39,59 +36,38 @@ export default function Studio() {
     [heightUnit, setHeightUnit] = useState<Unit>("cm"),
     [unit, setUnit] = useState<Unit>("cm"),
     [gender, setGender] = useState<Gender>("Unisex");
-  const [shirtLength, setShirtLength] = useState("75"),
-    [clearance, setClearance] = useState("2");
-  const [state, setState] = useState<CaptureState>("IDLE"),
-    [active, setActive] = useState(false),
+  const [active, setActive] = useState(false),
     [result, setResult] = useState<ScanResult | null>(null),
     [error, setError] = useState(""),
     [help, setHelp] = useState(false),
     [preferences, setPreferences] = useState(false),
     [sessionKey, setSessionKey] = useState(0);
-  const [captures, setCaptures] = useState<[Capture, Capture] | null>(null);
   const heightCm = heightUnit === "cm" ? Number(height) : Number(height) * 2.54;
   const valid =
     height.trim() !== "" &&
     Number.isFinite(heightCm) &&
     heightCm >= 100 &&
-    heightCm <= 230 &&
-    Number(shirtLength) >= 30 &&
-    Number(shirtLength) <= 160 &&
-    Number(clearance) >= 0 &&
-    Number(clearance) <= 15;
+    heightCm <= 230;
   const profile: Profile = {
     heightCm,
     unit,
     gender,
-    shirtLengthCm: Number(shirtLength),
-    shoeClearanceCm: Number(clearance),
   };
-  const side = [
-    "TURN_INSTRUCTION",
-    "SIDE_PROFILE",
-    "HOLDING_SIDE",
-    "PROCESSING",
-  ].includes(state);
-  const complete = (front: Capture, sideCapture: Capture) => {
+  const complete = (captures: CaptureSet) => {
     try {
       setError("");
-      setResult(createResult(front, sideCapture, profile));
-      setCaptures(null);
-      setState("RESULTS");
+      setResult(createResult(captures, profile));
+      setActive(false);
     } catch (e) {
       setError(
         e instanceof Error
           ? e.message
           : "The scan could not be measured. Please retry.",
       );
-      setState("IDLE");
-      setSessionKey((k) => k + 1);
     }
   };
   const reset = () => {
-    setCaptures(null);
     setResult(null);
-    setState("IDLE");
     setActive(false);
     setError("");
     setSessionKey((k) => k + 1);
@@ -126,7 +102,7 @@ export default function Studio() {
                 ?.scrollIntoView({ behavior: "smooth" })
             }
           >
-            <Ruler size={18} /> Measurements {result && <span>40</span>}
+            <Ruler size={18} /> Measurements {result && <span>12</span>}
           </button>
           <button className="nav-item" onClick={() => setPreferences(true)}>
             <SlidersHorizontal size={18} /> Fit preferences
@@ -184,20 +160,6 @@ export default function Studio() {
               result={result}
               onReset={reset}
             />
-          ) : captures ? (
-            <>
-              <CaptureReview
-                captures={captures}
-                heightCm={heightCm}
-                onComplete={complete}
-                onRetake={reset}
-              />
-              {error && (
-                <p className="inline-error" role="alert">
-                  {error}
-                </p>
-              )}
-            </>
           ) : (
             <>
               <div className="section-heading">
@@ -224,12 +186,9 @@ export default function Studio() {
                               heightCm: 175,
                               unit,
                               gender,
-                              shirtLengthCm: 75,
-                              shoeClearanceCm: 2,
                             },
                       ),
                     );
-                    setState("RESULTS");
                   }}
                   disabled={active}
                 >
@@ -237,8 +196,8 @@ export default function Studio() {
                 </button>
               </div>
               <div className="journey">
-                <div className={`journey-step ${!side ? "current" : "done"}`}>
-                  <span>{side ? <Check size={14} /> : "01"}</span>
+                <div className={`journey-step ${!active ? "current" : "done"}`}>
+                  <span>{active ? <Check size={14} /> : "01"}</span>
                   <div>
                     <strong>Your profile</strong>
                     <small>A little context for your fit</small>
@@ -249,7 +208,7 @@ export default function Studio() {
                   <span>02</span>
                   <div>
                     <strong>Capture your pose</strong>
-                    <small>Front view, then side view</small>
+                    <small>Front, side, back and sleeve</small>
                   </div>
                 </div>
                 <div className="journey-line" />
@@ -257,7 +216,7 @@ export default function Studio() {
                   <span>03</span>
                   <div>
                     <strong>Meet your measurements</strong>
-                    <small>40 dimensions. One clear picture.</small>
+                    <small>12 dimensions. One clear picture.</small>
                   </div>
                 </div>
               </div>
@@ -269,55 +228,18 @@ export default function Studio() {
                     </h2>
                     <span>EST. 2 MIN</span>
                   </div>
-                  <CameraViewport
+                  <ScanWorkflow
                     key={sessionKey}
                     disabled={!valid}
-                    onComplete={(front, sideCapture) =>
-                      setCaptures([front, sideCapture])
-                    }
-                    onState={setState}
+                    heightCm={heightCm}
                     onActive={setActive}
+                    onComplete={complete}
                   />
-                  <div className="capture-steps">
-                    <div className={!side ? "selected" : "complete"}>
-                      <span className="pose-thumb">
-                        <BodyGuide compact />
-                      </span>
-                      <div>
-                        <strong>
-                          01 <span>Front view</span>
-                        </strong>
-                        <small>
-                          {side
-                            ? "Captured successfully"
-                            : "Arms relaxed into an A-pose"}
-                        </small>
-                      </div>
-                      {side ? (
-                        <Check size={17} />
-                      ) : (
-                        <span className="step-tag">
-                          {active ? "IN PROGRESS" : "UP FIRST"}
-                        </span>
-                      )}
-                    </div>
-                    <div className={side ? "selected" : ""}>
-                      <span className="pose-thumb">
-                        <BodyGuide compact side />
-                      </span>
-                      <div>
-                        <strong>
-                          02 <span>Side view</span>
-                        </strong>
-                        <small>Turn 90° to your right</small>
-                      </div>
-                      {side ? (
-                        <span className="step-tag">IN PROGRESS</span>
-                      ) : (
-                        <LockKeyhole size={13} />
-                      )}
-                    </div>
-                  </div>
+                  {active && (
+                    <button className="text-button" onClick={reset}>
+                      Discard all captures / start again
+                    </button>
+                  )}
                   {error && (
                     <div className="inline-error" role="alert">
                       {error}
@@ -472,7 +394,7 @@ export default function Studio() {
               </div>
               <section className="feature-strip">
                 <div>
-                  <span className="feature-number">40</span>
+                  <span className="feature-number">12</span>
                   <div>
                     <strong>Dimensions of you</strong>
                     <p>From shoulder to hem.</p>
@@ -483,7 +405,7 @@ export default function Studio() {
                     <ScanLine size={23} />
                   </span>
                   <div>
-                    <strong>Two views. A fuller picture.</strong>
+                    <strong>Four views. Focused measurements.</strong>
                     <p>Guided by sight and sound.</p>
                   </div>
                 </div>
@@ -599,9 +521,9 @@ export default function Studio() {
                   <Info size={18} />
                   <p>
                     This is an estimation tool, not a validated fitting
-                    instrument. Two views cannot observe back creases, crotch
-                    contours, or the middle fingertip. Those fields need a tape
-                    measurement.
+                    instrument. Neckline, bicep, wrist and thigh require tape
+                    entry. Review all four photos and confirm the other
+                    estimates with a tape.
                   </p>
                 </div>
                 <p className="muted">
@@ -612,40 +534,14 @@ export default function Studio() {
             ) : (
               <>
                 <p>
-                  These garment choices are separate from your body
-                  measurements. All values below are in centimeters.
+                  Jacket length and trouser hem are chosen on your capture
+                  review photos. Body measurements never include garment ease.
                 </p>
-                <fieldset disabled={active || !!result}>
-                  <label className="field-label" htmlFor="shirt-length">
-                    Desired shirt / kurta length (cm)
-                  </label>
-                  <input
-                    className="plain-input"
-                    id="shirt-length"
-                    type="number"
-                    min="30"
-                    max="160"
-                    value={shirtLength}
-                    onChange={(e) => setShirtLength(e.target.value)}
-                  />
-                  <label className="field-label" htmlFor="clearance">
-                    Trouser shoe clearance (cm)
-                  </label>
-                  <input
-                    className="plain-input"
-                    id="clearance"
-                    type="number"
-                    min="0"
-                    max="15"
-                    step="0.5"
-                    value={clearance}
-                    onChange={(e) => setClearance(e.target.value)}
-                  />
-                </fieldset>
                 <p className="muted">
-                  {active || result
-                    ? "Start a new scan to change these preferences."
-                    : "The selected fit profile supplies adjustable starting allowances for chest, waist, hips, and rise in your results."}
+                  The 12-field sheet includes only neckline, chest, shoulder,
+                  sleeve, bicep, wrist, belly, hip, jacket length, pant outseam,
+                  thigh and waist. Confirm fit allowances with your tailor
+                  separately.
                 </p>
               </>
             )}

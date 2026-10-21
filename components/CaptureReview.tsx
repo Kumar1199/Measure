@@ -1,39 +1,65 @@
 "use client";
 import { useState } from "react";
-import type { Capture, CaptureLevels } from "@/lib/types";
-import { defaultLevels, levelY } from "@/lib/captureQuality";
+import type { CaptureSet, CaptureLevels, View, Capture } from "@/lib/types";
+import { defaultLevels, levelY, torsoAnchors } from "@/lib/captureQuality";
 import { bodyReference } from "@/lib/bodyReference";
+import {
+  defaultPoints,
+  pointLabels,
+  viewLabels,
+} from "@/lib/measurementCatalog";
+import { validateReview, calibrate } from "@/lib/measurementCalculations";
 
-const labels = {
+const labels: Record<keyof CaptureLevels, string> = {
   chest: "Chest",
-  waist: "Natural waist",
+  belly: "Belly",
+  waist: "Trouser waistband",
   hip: "Fullest hip / seat",
 };
-const colors = { chest: "#b1d0b5", waist: "#f1c38a", hip: "#c8b9ef" };
-
+const colors = {
+  chest: "#b1d0b5",
+  belly: "#f1c38a",
+  waist: "#8fdde2",
+  hip: "#c8b9ef",
+};
+const views: View[] = ["front", "side", "back", "arm"];
 export function CaptureReview({
   captures,
   heightCm,
+  onChange,
   onComplete,
   onRetake,
 }: {
-  captures: [Capture, Capture];
+  captures: CaptureSet;
   heightCm: number;
-  onComplete: (front: Capture, side: Capture) => void;
-  onRetake: () => void;
+  onChange: (captures: CaptureSet) => void;
+  onComplete: (captures: CaptureSet) => void;
+  onRetake: (view: View) => void;
 }) {
-  const [levels, setLevels] = useState<CaptureLevels[]>([
-    { ...defaultLevels },
-    { ...defaultLevels },
-  ]);
   const [confirmed, setConfirmed] = useState(false);
-  const [offsets, setOffsets] = useState([
-    { crown: 0, heel: 0 },
-    { crown: 0, heel: 0 },
-  ]);
-  const ordered = levels.every(
-    (l) => l.waist - l.chest >= 0.1 && l.hip - l.waist >= 0.1,
-  );
+  const [backConfirmed, setBackConfirmed] = useState(false);
+  const reviewed = Object.fromEntries(
+    views.map((view) => [
+      view,
+      {
+        ...captures[view],
+        levels: captures[view].levels ?? { ...defaultLevels },
+        points: captures[view].points ?? defaultPoints(captures[view], view),
+        heightOffsets: captures[view].heightOffsets ?? { crown: 0, heel: 0 },
+      },
+    ]),
+  ) as CaptureSet;
+  let error = "";
+  try {
+    validateReview(reviewed);
+    views.forEach((v) => calibrate(reviewed[v], heightCm, v === "side"));
+  } catch (e) {
+    error = e instanceof Error ? e.message : "Review capture geometry.";
+  }
+  const update = (view: View, values: Partial<Capture>) => {
+    setConfirmed(false);
+    onChange({ ...reviewed, [view]: { ...reviewed[view], ...values } });
+  };
   return (
     <section className="capture-review">
       <div className="eyebrow">CHECK YOUR CAPTURE</div>
@@ -41,29 +67,52 @@ export function CaptureReview({
       <p>
         Height reference: <strong>{heightCm.toFixed(1)} cm, barefoot.</strong>{" "}
         Align the dashed lines with the top of your head (excluding raised hair)
-        and the floor beneath your feet. Use the height reference controls below
-        if needed. Retake if either endpoint is outside the image, or if you
-        wore shoes.
+        and floor beneath your feet in every view. All four photos need the full
+        body for scale.
       </p>
       <p>
-        Move the colored lines to the same anatomical level in both views:
-        fullest chest, natural waist, and fullest hip / seat. Clothing must
-        follow your body; check that an arm is not extending the side outline at
-        these levels.
+        Match chest, belly, trouser waistband and fullest hip levels between
+        front and side. Belly and waistband are independent. Keep fitted
+        clothing, relaxed breathing and clear torso outlines.
       </p>
       <div className="capture-review-grid">
-        {captures.map((capture, index) => {
-          const current = { ...capture, levels: levels[index] };
-          const reference = bodyReference(capture, index === 1);
+        {views.map((view) => {
+          const capture = reviewed[view],
+            levels = capture.levels!,
+            points = capture.points!,
+            offsets = capture.heightOffsets!;
+          const reference = bodyReference(capture, view === "side");
+          const torso = view === "front" || view === "side";
+          const connections =
+            view === "back"
+              ? [["shoulderA", "shoulderB"]]
+              : view === "arm"
+                ? [
+                    ["shoulder", "elbow"],
+                    ["elbow", "wrist"],
+                  ]
+                : view === "front"
+                  ? [["neck", "jacketHem"]]
+                  : [];
+          const t = torsoAnchors(capture, view === "side");
           return (
-            <div className="profile-card" key={index}>
-              <h2>{index === 0 ? "Front view" : "Side view"}</h2>
+            <div className="profile-card" key={view}>
+              <h2>{viewLabels[view]} view</h2>
+              <button
+                className="text-button"
+                onClick={() => {
+                  onChange(reviewed);
+                  onRetake(view);
+                }}
+              >
+                Retake {viewLabels[view].toLowerCase()} only
+              </button>
               <div className="capture-review-image">
-                {/* Local in-memory data URL; never uploaded. */}
+                {/* Local data URL, never uploaded. */}
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={capture.image}
-                  alt={`${index === 0 ? "Front" : "Side"} capture for measurement review`}
+                  alt={viewLabels[view] + " capture for measurement review"}
                 />
                 <svg
                   viewBox="0 0 100 100"
@@ -77,33 +126,71 @@ export function CaptureReview({
                           key={i}
                           x1="0"
                           x2="100"
-                          y1={
-                            (y + offsets[index][i === 0 ? "crown" : "heel"]) *
-                            100
-                          }
-                          y2={
-                            (y + offsets[index][i === 0 ? "crown" : "heel"]) *
-                            100
-                          }
+                          y1={(y + offsets[i === 0 ? "crown" : "heel"]) * 100}
+                          y2={(y + offsets[i === 0 ? "crown" : "heel"]) * 100}
                           stroke="white"
                           strokeWidth="0.3"
                           strokeDasharray="1 1"
                         />
                       ),
                   )}
-                  {(Object.keys(labels) as (keyof CaptureLevels)[]).map(
-                    (key) => (
-                      <line
-                        key={key}
-                        x1="0"
-                        x2="100"
-                        y1={levelY(current, index === 1, key) * 100}
-                        y2={levelY(current, index === 1, key) * 100}
-                        stroke={colors[key]}
-                        strokeWidth="0.5"
-                      />
-                    ),
+                  {torso &&
+                    (Object.keys(labels) as (keyof CaptureLevels)[]).map(
+                      (key) => (
+                        <line
+                          key={key}
+                          x1="0"
+                          x2="100"
+                          y1={levelY(capture, view === "side", key) * 100}
+                          y2={levelY(capture, view === "side", key) * 100}
+                          stroke={colors[key]}
+                          strokeWidth="0.5"
+                        />
+                      ),
+                    )}
+                  {connections.map(([a, b]) => (
+                    <line
+                      key={a + b}
+                      x1={points[a].x * 100}
+                      y1={points[a].y * 100}
+                      x2={points[b].x * 100}
+                      y2={points[b].y * 100}
+                      stroke="#ffcf8d"
+                      strokeWidth="0.45"
+                    />
+                  ))}
+                  {view === "side" && (
+                    <line
+                      x1={points.pantHem.x * 100}
+                      x2={points.pantHem.x * 100}
+                      y1={
+                        (t.shoulder.y +
+                          (t.hip.y - t.shoulder.y) * levels.waist) *
+                        100
+                      }
+                      y2={points.pantHem.y * 100}
+                      stroke="#ffcf8d"
+                      strokeWidth="0.45"
+                    />
                   )}
+                  {Object.entries(points).map(([key, p], i) => (
+                    <g key={key}>
+                      <circle
+                        cx={p.x * 100}
+                        cy={p.y * 100}
+                        r="0.9"
+                        fill="#ffcf8d"
+                      />
+                      <text
+                        x={p.x * 100 + 1}
+                        y={p.y * 100}
+                        fill="white"
+                        fontSize="3"
+                      >
+                        {i + 1}
+                      </text>
+                    </g>
+                  ))}
                 </svg>
               </div>
               <details>
@@ -113,91 +200,121 @@ export function CaptureReview({
                     {key === "crown" ? "Top of head" : "Floor beneath feet"}
                     <input
                       type="range"
-                      aria-label={`${index === 0 ? "Front" : "Side"} ${key === "crown" ? "head" : "floor"} reference`}
+                      aria-label={viewLabels[view] + " " + key + " reference"}
                       min="-0.05"
                       max="0.05"
                       step="0.001"
-                      value={offsets[index][key]}
-                      onChange={(e) => {
-                        setConfirmed(false);
-                        setOffsets((previous) =>
-                          previous.map((v, i) =>
-                            i === index
-                              ? { ...v, [key]: Number(e.target.value) }
-                              : v,
-                          ),
-                        );
-                      }}
+                      value={offsets[key]}
+                      onChange={(e) =>
+                        update(view, {
+                          heightOffsets: {
+                            ...offsets,
+                            [key]: Number(e.target.value),
+                          },
+                        })
+                      }
                     />
                   </label>
                 ))}
               </details>
-              {(Object.keys(labels) as (keyof CaptureLevels)[]).map((key) => (
-                <label
-                  className="review-slider"
-                  key={key}
-                  style={{ color: colors[key] }}
-                >
-                  {labels[key]}
-                  <input
-                    type="range"
-                    aria-label={`${index === 0 ? "Front" : "Side"} ${labels[key]} level`}
-                    min={key === "chest" ? 0.05 : key === "waist" ? 0.4 : 0.8}
-                    max={key === "chest" ? 0.55 : key === "waist" ? 1 : 1.4}
-                    step="0.01"
-                    value={levels[index][key]}
-                    onChange={(e) => {
-                      setConfirmed(false);
-                      setLevels((previous) =>
-                        previous.map((l, i) =>
-                          i === index
-                            ? { ...l, [key]: Number(e.target.value) }
-                            : l,
-                        ),
-                      );
-                    }}
-                  />
-                </label>
-              ))}
+              {torso &&
+                (Object.keys(labels) as (keyof CaptureLevels)[]).map((key) => (
+                  <label
+                    className="review-slider"
+                    key={key}
+                    style={{ color: colors[key] }}
+                  >
+                    {labels[key]}
+                    <input
+                      type="range"
+                      aria-label={
+                        viewLabels[view] + " " + labels[key] + " level"
+                      }
+                      min={key === "chest" ? 0.05 : key === "hip" ? 0.8 : 0.4}
+                      max={key === "chest" ? 0.55 : key === "hip" ? 1.4 : 1.2}
+                      step="0.01"
+                      value={levels[key]}
+                      onChange={(e) =>
+                        update(view, {
+                          levels: { ...levels, [key]: Number(e.target.value) },
+                        })
+                      }
+                    />
+                  </label>
+                ))}
+              <details open>
+                <summary>Review endpoints and desired hems</summary>
+                {Object.entries(points).map(([key, p], i) => (
+                  <fieldset className="endpoint-controls" key={key}>
+                    <legend>
+                      {i + 1}. {pointLabels[key]}
+                    </legend>
+                    {(["x", "y"] as const).map((axis) => (
+                      <label key={axis}>
+                        {axis === "x" ? "Horizontal" : "Vertical"}
+                        <input
+                          type="range"
+                          min="0.01"
+                          max="0.98"
+                          step="0.001"
+                          value={p[axis]}
+                          aria-label={
+                            viewLabels[view] +
+                            " " +
+                            pointLabels[key] +
+                            " " +
+                            axis
+                          }
+                          onChange={(e) =>
+                            update(view, {
+                              points: {
+                                ...points,
+                                [key]: { ...p, [axis]: Number(e.target.value) },
+                              },
+                            })
+                          }
+                        />
+                      </label>
+                    ))}
+                  </fieldset>
+                ))}
+              </details>
             </div>
           );
         })}
       </div>
-      {!ordered && (
-        <p role="alert">
-          Keep chest above waist and waist above hips, with space between the
-          lines.
-        </p>
-      )}
+      {error && <p role="alert">{error}</p>}
+      <label className="review-confirm">
+        <input
+          type="checkbox"
+          checked={backConfirmed}
+          onChange={(e) => setBackConfirmed(e.target.checked)}
+        />{" "}
+        The Back photo shows my back with relaxed shoulders, and the Sleeve
+        photo shows the intended slightly bent arm.
+      </label>
       <label className="review-confirm">
         <input
           type="checkbox"
           checked={confirmed}
           onChange={(e) => setConfirmed(e.target.checked)}
         />{" "}
-        I checked my height, head and heels, and the measurement lines in both
-        views.
+        I checked all height references, body levels, endpoints and desired
+        hems.
       </label>
       <div className="review-actions">
         <button
           className="button primary"
-          disabled={!confirmed || !ordered}
-          onClick={() =>
-            onComplete(
-              { ...captures[0], levels: levels[0], heightOffsets: offsets[0] },
-              { ...captures[1], levels: levels[1], heightOffsets: offsets[1] },
-            )
-          }
+          disabled={!confirmed || !backConfirmed || !!error}
+          onClick={() => onComplete(reviewed)}
         >
-          Calculate measurements
-        </button>
-        <button className="button" onClick={onRetake}>
-          Retake scan
+          Calculate 12 measurements
         </button>
       </div>
       <p>
-        Review improves placement; it does not verify circumference accuracy.
-        Unclear measurements will require tape confirmation.
+        Neckline, bicep, wrist and thigh use guided tape entry. Other
+        measurements remain camera estimates and need tape confirmation before
+        cutting.
       </p>
     </section>
   );

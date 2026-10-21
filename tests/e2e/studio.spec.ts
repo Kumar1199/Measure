@@ -4,10 +4,10 @@ import { scaledCapture } from "../fixtures";
 import { readFile } from "node:fs/promises";
 
 for (const sideScale of [1, 0.8]) {
-  test(`auto-captures both views with occlusion, slow inference and side scale ${sideScale}`, async ({
+  test(`captures four views, reviews and retakes one view with occlusion, slow inference and side scale ${sideScale}`, async ({
     page,
   }) => {
-    test.setTimeout(90000);
+    test.setTimeout(150000);
     const profile = scaledCapture(syntheticCapture(true), sideScale);
     [12, 14, 16, 24, 26, 28, 30].forEach(
       (i) => (profile.landmarks[i].visibility = 0.1),
@@ -15,7 +15,12 @@ for (const sideScale of [1, 0.8]) {
     profile.landmarks[16].x = 1.1;
     profile.landmarks[28].y = 1.2;
     profile.landmarks[30].y = 1.3;
-    const frames = [syntheticCapture(), profile].map((frame) => ({
+    const back = syntheticCapture();
+    back.landmarks[13].x = back.landmarks[11].x;
+    back.landmarks[14].x = back.landmarks[12].x;
+    const arm = syntheticCapture();
+    arm.landmarks[15] = { x: 0.22, y: 0.56, visibility: 1 };
+    const frames = [syntheticCapture(), profile, back, arm].map((frame) => ({
       ...frame,
       mask: { ...frame.mask!, data: Array.from(frame.mask!.data) },
     }));
@@ -39,10 +44,18 @@ for (const sideScale of [1, 0.8]) {
               );
               return;
             }
-            const side = document
-              .querySelector(".camera-mode")
-              ?.textContent?.includes("SIDE VIEW");
-            const fixture = frames[side ? 1 : 0];
+            const mode =
+              document.querySelector(".camera-mode")?.textContent ?? "";
+            const fixture =
+              frames[
+                mode.includes("SIDE")
+                  ? 1
+                  : mode.includes("BACK")
+                    ? 2
+                    : mode.includes("SLEEVE")
+                      ? 3
+                      : 0
+              ];
             const ratio =
               fixture.width /
               fixture.height /
@@ -95,31 +108,72 @@ for (const sideScale of [1, 0.8]) {
         timeout: 25000,
       },
     );
-    await expect(
-      page.getByText("Front view captured", { exact: true }),
-    ).toBeVisible({ timeout: 25000 });
+    for (const mode of ["SIDE", "BACK", "SLEEVE"]) {
+      await expect(page.locator(".camera-mode")).toHaveText(mode + " VIEW", {
+        timeout: 25000,
+      });
+      if (mode !== "SIDE") await page.getByRole("checkbox").check();
+      await page.getByRole("button", { name: "Enable camera" }).click();
+    }
     await expect(
       page.getByRole("heading", { name: "Check the measurement lines." }),
-    ).toBeVisible({ timeout: 40000 });
+    ).toBeVisible({ timeout: 25000 });
     await expect(
-      page.getByRole("button", { name: "Calculate measurements" }),
+      page.getByRole("button", { name: "Calculate 12 measurements" }),
     ).toBeDisabled();
-    await page.screenshot({
-      path: `.runtime/capture-review-${sideScale}.png`,
-      fullPage: true,
-    });
     await page
-      .getByRole("slider", { name: "Front Natural waist level" })
+      .getByRole("slider", { name: "Front Belly level", exact: true })
       .fill("0.75");
     await page
-      .getByRole("slider", { name: "Side Natural waist level" })
+      .getByRole("slider", { name: "Side Belly level", exact: true })
       .fill("0.75");
-    await page.getByRole("checkbox").check();
-    await page.getByRole("button", { name: "Calculate measurements" }).click();
+    await page
+      .getByRole("slider", {
+        name: "Front Trouser waistband level",
+        exact: true,
+      })
+      .fill("0.91");
+    if (sideScale === 1) {
+      await page.getByRole("button", { name: "Retake side only" }).click();
+      await expect(page.locator(".camera-mode")).toHaveText("SIDE VIEW");
+      await page.getByRole("button", { name: "Enable camera" }).click();
+      await expect(
+        page.getByRole("heading", { name: "Check the measurement lines." }),
+      ).toBeVisible({ timeout: 25000 });
+      await expect(
+        page.getByRole("slider", { name: "Front Belly level", exact: true }),
+      ).toHaveValue("0.75");
+      await expect(
+        page.getByRole("slider", {
+          name: "Front Trouser waistband level",
+          exact: true,
+        }),
+      ).toHaveValue("0.91");
+      await page.setViewportSize({ width: 390, height: 844 });
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      ).toBe(true);
+      await page.screenshot({
+        path: "test-results/review-mobile.png",
+        fullPage: true,
+      });
+      await page.setViewportSize({ width: 1440, height: 1100 });
+      await page.screenshot({
+        path: "test-results/review-desktop.png",
+        fullPage: true,
+      });
+    }
+    await page.getByLabel("The Back photo shows").check();
+    await page.getByLabel("I checked all height references").check();
+    await page
+      .getByRole("button", { name: "Calculate 12 measurements" })
+      .click();
     await expect(
       page.getByText("YOUR PERSONAL SPECIFICATION", { exact: true }),
     ).toBeVisible({ timeout: 40000 });
-    await expect(page.locator(".measurement-row")).toHaveCount(40);
+    await expect(page.locator(".measurement-row")).toHaveCount(12);
     await expect(page.locator(".inline-error")).toHaveCount(0);
     if (sideScale < 1) {
       await expect(page.locator(".calibration-note")).toContainText(
@@ -132,11 +186,11 @@ for (const sideScale of [1, 0.8]) {
         await readFile((await download.path())!, "utf8"),
       );
       expect(exported.calibration.reviewRequired).toBe(true);
-      expect(exported.measurements).toHaveLength(40);
+      expect(exported.measurements).toHaveLength(12);
     }
   });
 }
-test("profile validation, sample review, manual rise, and export", async ({
+test("profile validation, twelve fields, tape comparison, and export", async ({
   page,
 }) => {
   await page.goto("/");
@@ -154,27 +208,42 @@ test("profile validation, sample review, manual rise, and export", async ({
   await page.getByLabel("Your height").fill("175");
   await page.getByRole("button", { name: "Explore sample results" }).click();
   await expect(page.getByText("SAMPLE SPECIFICATION")).toBeVisible();
-  await page.getByRole("tab", { name: "Lower body" }).click();
+  await expect(page.locator(".measurement-row")).toHaveCount(12);
+  await page.getByRole("button", { name: "Edit Chest", exact: true }).click();
   await page
-    .getByRole("button", { name: "Edit Front Rise", exact: true })
-    .click();
-  await page.getByRole("spinbutton", { name: "Enter Front Rise" }).fill("25");
+    .getByRole("spinbutton", { name: "Enter Chest", exact: true })
+    .fill("90");
   await page.getByRole("button", { name: "Save measurement" }).click();
+  await expect(page.locator(".comparison-note")).toContainText(
+    "Original camera estimate",
+  );
   await page
-    .getByRole("button", { name: "Edit Back Rise", exact: true })
+    .getByRole("button", { name: "Edit Neckline", exact: true })
     .click();
-  await page.getByRole("spinbutton", { name: "Enter Back Rise" }).fill("35");
+  await page.getByRole("spinbutton", { name: "Enter Neckline" }).fill("38");
   await page.getByRole("button", { name: "Save measurement" }).click();
-  const fullRise = page
-    .locator(".measurement-row")
-    .filter({ has: page.getByText("Full Rise", { exact: true }) });
-  await expect(fullRise).toContainText("60.0");
   const downloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download JSON" }).click();
   const download = await downloadPromise;
   expect(download.suggestedFilename()).toBe("form-sample.json");
+  const data = JSON.parse(await readFile((await download.path())!, "utf8"));
+  expect(data.schemaVersion).toBe(2);
+  expect(data.measurements).toHaveLength(12);
+  expect(
+    data.measurements.find((m: { key: string }) => m.key === "chest")
+      .tapeValueCm,
+  ).toBe(90);
+  expect(
+    data.measurements.find((m: { key: string }) => m.key === "chest")
+      .cameraEstimateCm,
+  ).toBeGreaterThan(0);
+  expect(
+    data.measurements.some((m: { name: string }) =>
+      /Rise|Inseam|Height/.test(m.name),
+    ),
+  ).toBe(false);
   await page.emulateMedia({ media: "print" });
-  await expect(page.locator(".measurement-row:visible")).toHaveCount(40);
+  await expect(page.locator(".measurement-row:visible")).toHaveCount(12);
   await page.emulateMedia({ media: "screen" });
   await page.getByRole("button", { name: "New scan" }).click();
   await expect(

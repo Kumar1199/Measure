@@ -90,8 +90,12 @@ export function syntheticCapture(side = false): Capture {
 export function demoResult(profile: Profile): ScanResult {
   return {
     measurements: calculateMeasurements(
-      syntheticCapture(),
-      syntheticCapture(true),
+      {
+        front: syntheticCapture(),
+        side: syntheticCapture(true),
+        back: syntheticCapture(),
+        arm: syntheticCapture(),
+      },
       profile,
     ),
     profile,

@@ -3,7 +3,6 @@ import { useEffect, useRef, useState } from "react";
 import {
   Camera,
   CameraOff,
-  RotateCcw,
   ShieldCheck,
   Volume2,
   VolumeX,
@@ -15,9 +14,16 @@ import { PoseGuidanceOverlay } from "./PoseGuidanceOverlay";
 import { PoseDetector } from "@/lib/poseDetector";
 import { voiceDirector } from "@/lib/voiceDirector";
 import { advance, initialMachine, type Machine } from "@/lib/captureMachine";
-import { validatePose } from "@/lib/poseValidation";
+import { validateView } from "@/lib/poseValidation";
 import { collectStableFrames, torsoAnchors } from "@/lib/captureQuality";
-import type { Capture, CaptureState, Frame, Validation } from "@/lib/types";
+import { viewLabels, viewInstructions } from "@/lib/measurementCatalog";
+import type {
+  View,
+  Capture,
+  CaptureState,
+  Frame,
+  Validation,
+} from "@/lib/types";
 
 const connections = [
   [11, 12],
@@ -38,12 +44,14 @@ const connections = [
   [30, 32],
 ];
 export function CameraViewport({
-  onComplete,
+  onCapture,
+  view,
   onState,
   disabled,
   onActive,
 }: {
-  onComplete: (front: Capture, side: Capture) => void;
+  onCapture: (capture: Capture) => void;
+  view: View;
   onState: (state: CaptureState) => void;
   disabled: boolean;
   onActive: (value: boolean) => void;
@@ -58,7 +66,6 @@ export function CameraViewport({
     starting = useRef(false);
   const machine = useRef<Machine>(initialMachine()),
     samples = useRef<Frame[]>([]),
-    front = useRef<Capture | null>(null),
     previous = useRef<Frame | undefined>(undefined),
     countdownRef = useRef<number | null>(null);
   const [state, setState] = useState<CaptureState>("IDLE"),
@@ -83,7 +90,6 @@ export function CameraViewport({
   const reset = () => {
     stop();
     machine.current = initialMachine();
-    front.current = null;
     samples.current = [];
     previous.current = undefined;
     countdownRef.current = null;
@@ -131,10 +137,7 @@ export function CameraViewport({
         throw new Error(
           "This browser does not support local pose analysis. Use an updated Chrome, Edge, or Safari.",
         );
-      voiceDirector.speak(
-        "Keep the camera level and place your whole body in the frame, from head to bare feet.",
-        true,
-      );
+      voiceDirector.speak(viewInstructions[view], true);
       const media = await navigator.mediaDevices.getUserMedia({
         audio: false,
         video: {
@@ -207,12 +210,8 @@ export function CameraViewport({
             height: snapshot.height,
           };
           if (!running.current || token !== session.current) return;
-          const side = [
-            "TURN_INSTRUCTION",
-            "SIDE_PROFILE",
-            "HOLDING_SIDE",
-          ].includes(machine.current.state);
-          const result = validatePose(frame, side, previous.current);
+          const side = view === "side";
+          const result = validateView(frame, view, previous.current);
           result.checks.push({
             label: "Body contour ready",
             valid: !!frame.mask,
@@ -237,7 +236,7 @@ export function CameraViewport({
           ) {
             machine.current = {
               ...initialMachine(),
-              state: side ? "SIDE_PROFILE" : "A_POSE_FRONT",
+              state: "A_POSE_FRONT",
             };
           }
           samples.current = nextSamples;
@@ -315,13 +314,16 @@ export function CameraViewport({
               );
               ctx.fill();
             }
-          if (frame.landmarks.length >= 33) {
+          if (
+            frame.landmarks.length >= 33 &&
+            (view === "front" || view === "side")
+          ) {
             const { shoulder, hip } = torsoAnchors(frame, side);
             const sy = shoulder.y,
               hy = hip.y;
             const center = hip.x;
-            [0.24, 0.72, 1].forEach((fraction, i) => {
-              ctx.strokeStyle = ["#b1d0b5", "#d4b387", "#ac9fc7"][i];
+            [0.24, 0.72, 0.88, 1].forEach((fraction, i) => {
+              ctx.strokeStyle = ["#b1d0b5", "#d4b387", "#8fdde2", "#ac9fc7"][i];
               ctx.setLineDash([8, 6]);
               ctx.beginPath();
               ctx.moveTo(
@@ -335,46 +337,16 @@ export function CameraViewport({
               ctx.stroke();
             });
             ctx.setLineDash([]);
-            if (!side) {
-              const knee = (frame.landmarks[25].y + frame.landmarks[26].y) / 2;
-              ctx.strokeStyle = "#92bfc6";
-              ctx.setLineDash([8, 6]);
-              ctx.beginPath();
-              ctx.moveTo(
-                center * c.width,
-                (hy + (knee - hy) * 0.23) * c.height,
-              );
-              ctx.lineTo(
-                center * c.width,
-                Math.min(frame.landmarks[27].y, frame.landmarks[28].y) *
-                  c.height,
-              );
-              ctx.stroke();
-              ctx.setLineDash([]);
-            }
           }
-          if (next.capture === "front") {
-            front.current = {
+          if (next.capture) {
+            const capture = {
               ...frame,
               image: snapshot.toDataURL("image/jpeg", 0.92),
               samples: samples.current,
             };
-            samples.current = [];
-            previous.current = undefined;
-            voiceDirector.speak(
-              "Front view captured. Turn 90 degrees to your right for the side view. Keep your arms relaxed.",
-              true,
-            );
-          } else if (next.capture === "side" && front.current) {
-            const sideCapture = {
-              ...frame,
-              image: snapshot.toDataURL("image/jpeg", 0.92),
-              samples: samples.current,
-            };
-            const frontCapture = front.current;
             stop();
             onActive(false);
-            onComplete(frontCapture, sideCapture);
+            onCapture(capture);
             return;
           } else if (
             next.machine.countdown !== null &&
@@ -436,9 +408,7 @@ export function CameraViewport({
               : "CAMERA PREVIEW"}
         </span>
         <span className="camera-mode">
-          {["SIDE_PROFILE", "HOLDING_SIDE", "TURN_INSTRUCTION"].includes(state)
-            ? "02 / SIDE VIEW"
-            : "01 / FRONT VIEW"}
+          {viewLabels[view].toUpperCase() + " VIEW"}
         </span>
       </div>
       <div className={`camera-stage ${active || loading ? "streaming" : ""}`}>
@@ -473,17 +443,6 @@ export function CameraViewport({
           progress={holdProgress}
           analysisMs={analysisMs}
         />
-        {state === "TURN_INSTRUCTION" && (
-          <div className="turn-prompt">
-            <RotateCcw size={36} />
-            <strong>Front view captured</strong>
-            <span>
-              Turn 90° to your right.
-              <br />
-              Relax your arms at your sides.
-            </span>
-          </div>
-        )}
         {loading && (
           <div className="camera-loading">
             <LoaderCircle className="spin" size={30} />

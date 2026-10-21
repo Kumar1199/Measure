@@ -1,5 +1,52 @@
 @import "tailwindcss";
 
+.scan-stages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.scan-stages button {
+  border: 1px solid #4c5946;
+  border-radius: 6px;
+  padding: 10px 18px;
+}
+.scan-stages button.selected {
+  background: #34452c;
+  color: #e5efcf;
+}
+.endpoint-controls {
+  border: 1px solid #46513e;
+  padding: 12px;
+  margin: 12px 0;
+  min-width: 0;
+}
+.endpoint-controls label {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0;
+}
+.endpoint-controls input {
+  width: 100%;
+}
+.capture-column .capture-review h1 {
+  font-size: 28px;
+}
+.capture-column .capture-review-grid {
+  grid-template-columns: 1fr;
+}
+.review-confirm {
+  margin: 16px 0;
+}
+.comparison-note {
+  color: #d4ddb9;
+}
+@media (min-width: 1600px) {
+  .capture-column .capture-review-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 .capture-progress {
   position: absolute;
   left: 20px;

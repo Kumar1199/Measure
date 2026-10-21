@@ -23,7 +23,8 @@ export function torsoAnchors(frame: Frame, side: boolean) {
 
 export const defaultLevels: CaptureLevels = {
   chest: 0.24,
-  waist: 0.72,
+  belly: 0.72,
+  waist: 0.88,
   hip: 1,
 };
 

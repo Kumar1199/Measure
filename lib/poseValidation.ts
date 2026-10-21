@@ -1,5 +1,94 @@
 import type { Frame, Landmark, Validation } from "./types";
 import { bodyReference } from "./bodyReference";
+import type { View } from "./types";
+
+export function validateView(
+  frame: Frame,
+  view: View,
+  previous?: Frame,
+): Validation {
+  const base = validatePose(frame, view === "side", previous);
+  if (view === "front" || view === "side" || frame.landmarks.length < 33)
+    return base;
+  const l = frame.landmarks;
+  // Back/arm poses do not require the front A-pose. Back-facing facial
+  // landmarks are unreliable; calibration endpoints are explicitly reviewed.
+  const checks = base.checks.filter(
+    (c) =>
+      c.label !== "Arms in an A-pose" &&
+      !(
+        view === "back" &&
+        (c.label === "Body landmarks tracked" ||
+          c.label === "Standing straight")
+      ),
+  );
+  const tracked = [11, 12, 23, 24, 25, 26, 27, 28].every(
+    (i) => l[i].visibility >= 0.55,
+  );
+  checks.push({ label: "Shoulders, hips and legs visible", valid: tracked });
+  const { crown, heel } = bodyReference(frame);
+  const span = (heel ?? 0) - (crown ?? 0);
+  checks.push({
+    label: "Shoulders square to camera",
+    valid:
+      (Math.abs(l[11].x - l[12].x) * frame.width) / frame.height > span * 0.14,
+  });
+  if (view === "back") {
+    checks.push({
+      label: "Arms relaxed beside body",
+      valid: [
+        [11, 13, 23],
+        [12, 14, 24],
+      ].every(
+        ([s, e, h]) =>
+          l[e].visibility >= 0.55 &&
+          angle(l[h], l[s], l[e], frame.width / frame.height) < 22,
+      ),
+    });
+    checks.push({
+      label: "Back upright",
+      valid:
+        (Math.abs((l[11].x + l[12].x - l[23].x - l[24].x) / 2) * frame.width) /
+          frame.height <
+        span * 0.09,
+    });
+  } else {
+    const [s, e, w] = l[11].x < l[12].x ? [11, 13, 15] : [12, 14, 16];
+    const bend = angle(l[s], l[e], l[w], frame.width / frame.height);
+    checks.push({
+      label: "Sleeve arm visible and slightly bent",
+      valid:
+        [s, e, w].every((i) => l[i].visibility >= 0.65) &&
+        bend >= 140 &&
+        bend <= 175,
+    });
+    const armStill =
+      !previous ||
+      previous.landmarks.length < 33 ||
+      [s, e, w].every(
+        (i) =>
+          previous.landmarks[i].visibility < 0.55 ||
+          Math.hypot(
+            ((l[i].x - previous.landmarks[i].x) * frame.width) / frame.height,
+            l[i].y - previous.landmarks[i].y,
+          ) <
+            span * 0.025,
+      );
+    checks.push({ label: "Sleeve arm held still", valid: armStill });
+  }
+  const failed = checks.find((c) => !c.valid);
+  return {
+    checks,
+    valid: !failed,
+    message: !failed
+      ? "Hold still for this view."
+      : !base.valid && base.checks.find((c) => !c.valid)?.label === failed.label
+        ? base.message
+        : view === "back"
+          ? "Face away, keep your shoulders level and your full body visible. Relax your arms."
+          : "Slightly bend the arm on the left of the review photo. Keep shoulder, elbow and wrist visible and away from your torso.",
+  };
+}
 
 export const midpoint = (a: Landmark, b: Landmark): Landmark => ({
   x: (a.x + b.x) / 2,
