@@ -1,7 +1,13 @@
+import type { Reading } from "./bodyModel";
+
+/** Outline sizes relative to a main measurement at a nearby level. */
+export type Ratios = { waist?: number; naturalWaist?: number; underbust?: number };
 export type Unit = "cm" | "in";
 export type Gender = "Men" | "Women" | "Unisex";
 export type Profile = {
   heightCm: number;
+  /** Optional. Makes every round measurement more accurate. */
+  weightKg?: number;
   unit: Unit;
   gender: Gender;
 };
@@ -74,6 +80,9 @@ export type Measurement = {
   status: "reference" | "estimate" | "manual" | "design";
   method: string;
   degrees?: boolean;
+  /** About 8 in 10 people should fall within value ± this. */
+  rangeCm?: number;
+  basis?: "camera" | "body" | "rule";
   cameraEstimateCm?: number | null;
   tapeValueCm?: number;
   differenceCm?: number | null;
@@ -83,6 +92,10 @@ export type ScanResult = {
   profile: Profile;
   capturedAt: string;
   demo: boolean;
+  /** What the estimates were built from, so a tape value can refine the rest. */
+  readings: Reading[];
+  ratios: Ratios;
+  rejected: string[];
   calibration?: {
     relativeDifference: number;
     reviewRequired: boolean;

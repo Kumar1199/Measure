@@ -21,8 +21,10 @@ import {
 } from "lucide-react";
 import { ScanWorkflow } from "@/components/ScanWorkflow";
 import { MeasurementDashboard } from "@/components/MeasurementDashboard";
+import { CaptureReview } from "@/components/CaptureReview";
 import { createResult } from "@/lib/measurementCalculations";
 import { demoResult } from "@/lib/demo";
+import { garments, tailoringCatalog } from "@/lib/tailoring";
 import type {
   CaptureSet,
   Gender,
@@ -35,21 +37,27 @@ export default function Studio() {
   const [height, setHeight] = useState(""),
     [heightUnit, setHeightUnit] = useState<Unit>("cm"),
     [unit, setUnit] = useState<Unit>("cm"),
-    [gender, setGender] = useState<Gender>("Unisex");
+    [gender, setGender] = useState<Gender>("Men"),
+    [weight, setWeight] = useState("");
   const [active, setActive] = useState(false),
     [result, setResult] = useState<ScanResult | null>(null),
     [error, setError] = useState(""),
     [help, setHelp] = useState(false),
     [preferences, setPreferences] = useState(false),
     [sessionKey, setSessionKey] = useState(0);
+  const [captures, setCaptures] = useState<CaptureSet | null>(null),
+    [adjusting, setAdjusting] = useState(false);
   const heightCm = heightUnit === "cm" ? Number(height) : Number(height) * 2.54;
   const valid =
     height.trim() !== "" &&
     Number.isFinite(heightCm) &&
     heightCm >= 100 &&
     heightCm <= 230;
+  const weightKg = Number(weight);
+  const weightOk = weight.trim() === "" || (weightKg >= 25 && weightKg <= 250);
   const profile: Profile = {
     heightCm,
+    weightKg: weight.trim() && weightOk ? weightKg : undefined,
     unit,
     gender,
   };
@@ -57,6 +65,8 @@ export default function Studio() {
     try {
       setError("");
       setResult(createResult(captures, profile));
+      setCaptures(captures);
+      setAdjusting(false);
       setActive(false);
     } catch (e) {
       setError(
@@ -68,6 +78,8 @@ export default function Studio() {
   };
   const reset = () => {
     setResult(null);
+    setCaptures(null);
+    setAdjusting(false);
     setActive(false);
     setError("");
     setSessionKey((k) => k + 1);
@@ -102,7 +114,7 @@ export default function Studio() {
                 ?.scrollIntoView({ behavior: "smooth" })
             }
           >
-            <Ruler size={18} /> Measurements {result && <span>12</span>}
+            <Ruler size={18} /> Measurements {result && <span>{result.measurements.length}</span>}
           </button>
           <button className="nav-item" onClick={() => setPreferences(true)}>
             <SlidersHorizontal size={18} /> Fit preferences
@@ -154,11 +166,19 @@ export default function Studio() {
           </div>
         </header>
         <main>
-          {result ? (
+          {result && captures && adjusting ? (
+            <CaptureReview
+              captures={captures}
+              profile={result.profile}
+              onChange={setCaptures}
+              onComplete={complete}
+            />
+          ) : result ? (
             <MeasurementDashboard
               key={result.capturedAt}
               result={result}
               onReset={reset}
+              onAdjust={captures ? () => setAdjusting(true) : undefined}
             />
           ) : (
             <>
@@ -216,7 +236,7 @@ export default function Studio() {
                   <span>03</span>
                   <div>
                     <strong>Meet your measurements</strong>
-                    <small>12 dimensions. One clear picture.</small>
+                    <small>For every garment, men and women</small>
                   </div>
                 </div>
               </div>
@@ -230,8 +250,8 @@ export default function Studio() {
                   </div>
                   <ScanWorkflow
                     key={sessionKey}
-                    disabled={!valid}
-                    heightCm={heightCm}
+                    disabled={!valid || !weightOk}
+                    profile={profile}
                     onActive={setActive}
                     onComplete={complete}
                   />
@@ -301,11 +321,31 @@ export default function Studio() {
                       </div>
                       {!valid && (
                         <span className="field-error" id="height-error">
-                          Use a height of 100–230 cm and valid fit preferences.
+                          Enter a height of 100–230 cm.
+                        </span>
+                      )}
+                      <label htmlFor="weight" className="field-label">
+                        Your weight <span>Optional, improves accuracy</span>
+                      </label>
+                      <div className="height-input">
+                        <input
+                          id="weight"
+                          type="number"
+                          step="0.5"
+                          value={weight}
+                          placeholder="Weight in kg"
+                          aria-describedby={!weightOk ? "weight-error" : undefined}
+                          onChange={(e) => setWeight(e.target.value)}
+                        />
+                        <span className="input-unit">kg</span>
+                      </div>
+                      {!weightOk && (
+                        <span className="field-error" id="weight-error">
+                          Enter 25–250 kg, or leave it empty.
                         </span>
                       )}
                       <label className="field-label">
-                        Fit profile <span>For garment allowances</span>
+                        Measure for <span>Body proportions and garments</span>
                       </label>
                       <div className="gender-options">
                         {(["Men", "Women", "Unisex"] as const).map((g) => (
@@ -394,10 +434,10 @@ export default function Studio() {
               </div>
               <section className="feature-strip">
                 <div>
-                  <span className="feature-number">12</span>
+                  <span className="feature-number">{tailoringCatalog.length}</span>
                   <div>
                     <strong>Dimensions of you</strong>
-                    <p>From shoulder to hem.</p>
+                    <p>For {garments.length} kinds of garment.</p>
                   </div>
                 </div>
                 <div>
@@ -508,11 +548,12 @@ export default function Studio() {
                     countdown. If you move, the timer restarts.
                   </li>
                   <li>
-                    Turn right by 90°, lower your arms, and stay on the same
-                    floor mark. Hold for the second capture.
+                    Turn for the side, back and sleeve photos when the voice
+                    asks. Stay on the same floor mark each time.
                   </li>
                   <li>
-                    Review the estimates, enter missing measurements, and print
+                    Your measurements appear on their own. Choose a garment, type
+                    in any tape value you have to sharpen the rest, and print
                     or export your sheet. Select “Save as PDF” in your print
                     dialog.
                   </li>
@@ -520,10 +561,9 @@ export default function Studio() {
                 <div className="result-note">
                   <Info size={18} />
                   <p>
-                    This is an estimation tool, not a validated fitting
-                    instrument. All 12 measurements are attempted. Unresolved
-                    outlines need a clearer capture or tape entry. Review all
-                    four photos and confirm estimates with a tape.
+                    Every measurement is an estimate with a likely range. Loose
+                    clothes and a tilted camera make it less accurate. Check the
+                    important ones with a tape before cutting.
                   </p>
                 </div>
                 <p className="muted">
@@ -534,14 +574,12 @@ export default function Studio() {
             ) : (
               <>
                 <p>
-                  Jacket length and trouser hem are chosen on your capture
-                  review photos. Body measurements never include garment ease.
+                  These are body measurements. They never include garment ease,
+                  so your tailor adds the looseness you like.
                 </p>
                 <p className="muted">
-                  The 12-field sheet includes only neckline, chest, shoulder,
-                  sleeve, bicep, wrist, belly, hip, jacket length, pant outseam,
-                  thigh and waist. Confirm fit allowances with your tailor
-                  separately.
+                  Shirt, jacket and trouser lengths are usual starting points.
+                  Change them to the length you want to wear.
                 </p>
               </>
             )}

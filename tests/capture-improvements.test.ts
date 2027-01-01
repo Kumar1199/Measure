@@ -65,7 +65,8 @@ describe("Projection, outline and paired-contour improvements",()=>{
     }
     const value=calculateMeasurements(c,profile).find(r=>r.key==="neck")!.valueCm;
     expect(value).not.toBeNull();
-    const expected=ellipsePerimeter(40*calibrate(c.front,165).scale,32*calibrate(c.side,165,true).scale);
+    // |x-200|<=20 fills 41 pixels, and <=16 fills 33.
+    const expected=ellipsePerimeter(41*calibrate(c.front,165).scale,33*calibrate(c.side,165,true).scale);
     expect(value).toBeCloseTo(expected,3);
     c.side.mask!.data.fill(0,118*400,139*400);
     expect(calculateMeasurements(c,profile).find(r=>r.key==="neck")!.valueCm).toBeNull();

@@ -11,28 +11,37 @@ import {
 } from "lucide-react";
 import { convert, confirmMeasurement } from "@/lib/measurementCalculations";
 import type { Measurement, ScanResult, Unit } from "@/lib/types";
-import { measurementCatalog } from "@/lib/measurementCatalog";
+import { garmentsFor, tailoringCatalog, tailoringMeasurements } from "@/lib/tailoring";
 import { BodyGuide } from "./BodyGuide";
 export function MeasurementDashboard({
   result,
   onReset,
+  onAdjust,
 }: {
   result: ScanResult;
   onReset: () => void;
+  onAdjust?: () => void;
 }) {
-  const [tab, setTab] = useState<Measurement["category"]>("upper"),
+  const [garment, setGarment] = useState("all"),
     [unit, setUnit] = useState<Unit>(result.profile.unit);
-  const [measurements, setMeasurements] = useState(result.measurements),
+  const [tape, setTape] = useState<Record<string, number>>({}),
     [copied, setCopied] = useState(false),
     [notice, setNotice] = useState("");
   const [editing, setEditing] = useState<number | null>(null),
     [input, setInput] = useState("");
+  // A tape value replaces its own estimate and refines every related one.
+  const measurements = tailoringMeasurements(result.profile, result.readings, result.ratios, tape)
+    .measurements.map((m, i) => tape[m.key] === undefined ? m : confirmMeasurement(result.measurements[i], tape[m.key]));
+  const choices = garmentsFor(result.profile.gender);
+  const chosen = choices.find((g) => g.key === garment);
+  const shown = chosen ? measurements.filter((m) => chosen.fields.includes(m.key)) : measurements;
   const format = (m: Measurement) =>
     m.valueCm === null ? "—" : convert(m.valueCm, unit).toFixed(1);
   const exportData = () => ({
-    schemaVersion: 2,
+    schemaVersion: 3,
     ...result,
-    measurements,
+    measurements: shown,
+    garment: chosen?.name ?? "All measurements",
     outputUnit: unit,
     disclaimer:
       "Camera estimates are not validated for cutting. Confirm critical dimensions with a tape. Null values require manual input.",
@@ -72,19 +81,15 @@ export function MeasurementDashboard({
       value > 300
     ) {
       setNotice(
-        "Enter a valid positive measurement (up to 300 cm), or an angle from 0–90°.",
+        "Enter a measurement between 0.1 and 300 cm.",
       );
       return;
     }
-    setMeasurements((old) =>
-      old.map((row) =>
-        row.id === m.id ? confirmMeasurement(row, value) : row,
-      ),
-    );
+    setTape({ ...tape, [m.key]: value });
     setEditing(null);
-    setNotice("Measurement updated.");
+    setNotice("Saved. Related estimates were updated to match your tape.");
   };
-  const manual = measurements.filter((m) => m.valueCm === null).length;
+  const confirmed = Object.keys(tape).length;
   return (
     <section className="results">
       <div className="section-heading">
@@ -100,12 +105,19 @@ export function MeasurementDashboard({
           <p>
             {result.demo
               ? "Explore a synthetic sample. These are not your body measurements."
-              : "Your four-view scan is complete. Review and confirm your measurements."}
+              : "Everything was measured automatically. Pick a garment to see what your tailor needs."}
           </p>
         </div>
-        <button className="button secondary no-print" onClick={onReset}>
-          <RotateCcw size={15} /> New scan
-        </button>
+        <div className="result-actions no-print">
+          {onAdjust && (
+            <button className="button secondary" onClick={onAdjust}>
+              Adjust lines
+            </button>
+          )}
+          <button className="button secondary" onClick={onReset}>
+            <RotateCcw size={15} /> New scan
+          </button>
+        </div>
       </div>
       <div className="result-overview">
         <div className="result-figure">
@@ -125,22 +137,22 @@ export function MeasurementDashboard({
         </div>
         <div className="result-stat">
           <span>MEASUREMENTS</span>
-          <strong>12</strong>
-          <p>Your selected tailoring measurements</p>
+          <strong>{shown.length}</strong>
+          <p>{chosen ? `For: ${chosen.name}` : "Every measurement"}</p>
         </div>
         <div className="result-stat">
-          <span>NEEDS TAPE ENTRY</span>
-          <strong>{manual.toString().padStart(2, "0")}</strong>
-          <p>Fill in the missing dimensions below</p>
+          <span>CHECKED WITH A TAPE</span>
+          <strong>{confirmed.toString().padStart(2, "0")}</strong>
+          <p>Add one or two to sharpen the rest</p>
         </div>
       </div>
       <div className="result-note">
         <Info size={18} />
         <p>
-          Camera-derived values are <strong>estimates</strong>. Clothing,
-          perspective, and inferred anatomical levels affect accuracy. Confirm
-          with a tape before cutting fabric. Fit allowances are separate from
-          body measurements.
+          These are <strong>estimates</strong>. The ± shows where about 8 in 10
+          people with your readings should fall. The body proportions come from
+          a US Army survey, so unusual builds can fall outside. Check chest,
+          waist and hip with a tape before cutting. No looseness is added.
         </p>
       </div>
       {result.calibration?.reviewRequired && (
@@ -161,28 +173,20 @@ export function MeasurementDashboard({
         </div>
       )}
       <div className="results-toolbar no-print">
-        <div className="tabs" role="tablist" aria-label="Measurement category">
-          {(
-            [
-              ["upper", "Upper body"],
-              ["lower", "Lower body"],
-              ["full", "Full body / lengths"],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              role="tab"
-              aria-selected={tab === id}
-              key={id}
-              onClick={() => {
-                setTab(id);
-                setEditing(null);
-              }}
-              className={tab === id ? "selected" : ""}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <label className="garment-picker">
+          What are you stitching?
+          <select value={garment} onChange={(e) => { setGarment(e.target.value); setEditing(null); }}>
+            <option value="all">All measurements</option>
+            {(["Men", "Women"] as const).map((group) => {
+              const list = choices.filter((g) => g.for === group);
+              return list.length > 0 && (
+                <optgroup key={group} label={group}>
+                  {list.map((g) => <option key={g.key} value={g.key}>{g.name}</option>)}
+                </optgroup>
+              );
+            })}
+          </select>
+        </label>
         <div className="unit-switch" aria-label="Measurement output unit">
           <button
             aria-pressed={unit === "cm"}
@@ -213,14 +217,14 @@ export function MeasurementDashboard({
           <span>METHOD / STATUS</span>
           <span className="no-print" />
         </div>
-        {measurements.map((m) => (
+        {shown.map((m, i) => (
           <div
             key={m.id}
-            className={`measurement-row ${tab !== m.category ? "inactive-category" : ""}`}
+            className="measurement-row"
           >
             <div className="measurement-name">
               <span className="row-number">
-                {String(m.id).padStart(2, "0")}
+                {String(i + 1).padStart(2, "0")}
               </span>
               <span>{m.name}</span>
             </div>
@@ -250,25 +254,28 @@ export function MeasurementDashboard({
                 </form>
               ) : (
                 <>
-                  {format(m)} <small>{m.degrees ? "°" : unit}</small>
+                  {format(m)} <small>{unit}</small>
+                  {m.status === "estimate" && m.rangeCm !== undefined && (
+                    <small className="range">± {convert(m.rangeCm, unit).toFixed(1)}</small>
+                  )}
                 </>
               )}
             </div>
             <div className="measurement-method">
-              <span className={`method-badge ${m.status}`}>
-                {m.status === "manual"
-                  ? "Needs measurement"
-                  : m.status === "estimate"
-                    ? "Estimated"
-                    : m.status === "design"
-                      ? "Design choice"
-                      : "Confirmed / entered"}
+              <span className={`method-badge ${m.status} ${m.basis ?? ""}`}>
+                {m.status === "reference"
+                  ? "Your tape value"
+                  : m.basis === "camera"
+                    ? "Seen by camera"
+                    : m.basis === "rule"
+                      ? "Drafting rule"
+                      : "From your proportions"}
               </span>
               <p>{m.method}</p>
               <details>
                 <summary>How to measure {m.name.toLowerCase()}</summary>
                 <p>
-                  {measurementCatalog.find((item) => item.key === m.key)?.guide}
+                  {tailoringCatalog.find((item) => item.key === m.key)?.guide}
                 </p>
               </details>
               {m.tapeValueCm !== undefined && (
@@ -282,7 +289,7 @@ export function MeasurementDashboard({
                   {m.differenceCm != null && (
                     <>
                       {" "}
-                      Difference (camera ? tape):{" "}
+                      Difference (camera − tape):{" "}
                       {convert(m.differenceCm, unit).toFixed(1)} {unit}.
                     </>
                   )}

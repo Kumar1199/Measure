@@ -1,5 +1,5 @@
 import type { Capture, Landmark, Profile, ScanResult } from "./types";
-import { calculateMeasurements } from "./measurementCalculations";
+import { tailoringMeasurements } from "./tailoring";
 // Synthetic geometry for an explicitly labeled sample; never used as a fallback
 // for failed camera detection or mixed with a person's captures.
 export function syntheticCapture(side = false): Capture {
@@ -88,16 +88,14 @@ export function syntheticCapture(side = false): Capture {
   };
 }
 export function demoResult(profile: Profile): ScanResult {
+  const h = profile.heightCm, woman = profile.gender === "Women";
+  const sample = { chest: 0.57, belly: woman ? 0.52 : 0.51, hip: woman ? 0.62 : 0.57, shoulder: woman ? 0.224 : 0.237, sleeve: 0.336 };
+  const readings = Object.entries(sample).map(([key, f]) => ({ key, value: f * h, noise: 0.05, source: "camera" as const }));
+  const ratios = woman ? { naturalWaist: 0.9, underbust: 0.86 } : { naturalWaist: 0.97 };
   return {
-    measurements: calculateMeasurements(
-      {
-        front: syntheticCapture(),
-        side: syntheticCapture(true),
-        back: syntheticCapture(),
-        arm: syntheticCapture(),
-      },
-      profile,
-    ),
+    ...tailoringMeasurements(profile, readings, ratios),
+    readings,
+    ratios,
     profile,
     capturedAt: new Date().toISOString(),
     demo: true,

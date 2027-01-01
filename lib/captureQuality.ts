@@ -29,6 +29,30 @@ export const defaultLevels: CaptureLevels = {
   hip: 1,
 };
 
+// Average heights of each level as a share of body height (ANSUR II, men and
+// women combined; they differ by at most 2%). The trouser waistband sits between
+// the navel and the hip.
+const heights = { neck: 0.845, chest: 0.727, belly: 0.601, waist: 0.57, hip: 0.508 };
+
+/** Starting levels for a photo: body-height shares, which do not depend on joint positions. */
+export function autoLevels(frame: Frame, side: boolean): CaptureLevels {
+  const { crown, heel } = bodyReference(frame, side);
+  const { shoulder, hip } = torsoAnchors(frame, side);
+  const torso = hip.y - shoulder.y;
+  if (crown === null || heel === null || torso < (heel - crown) * 0.1) return { ...defaultLevels };
+  const at = (share: number) => (heel - (heel - crown) * share - shoulder.y) / torso;
+  const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+  const chest = clamp(at(heights.chest), 0.05, 0.5);
+  const belly = clamp(at(heights.belly), chest + 0.1, 1.1);
+  return {
+    neck: clamp(at(heights.neck), -0.35, -0.02),
+    chest,
+    belly,
+    waist: clamp(at(heights.waist), belly + 0.01, 1.2),
+    hip: clamp(at(heights.hip), belly + 0.05, 1.4),
+  };
+}
+
 export function levelY(
   capture: Capture,
   side: boolean,
@@ -36,7 +60,7 @@ export function levelY(
 ) {
   const { shoulder, hip } = torsoAnchors(capture, side);
   return (
-    shoulder.y + (hip.y - shoulder.y) * ((capture.levels ?? defaultLevels)[key] ?? defaultLevels.neck!)
+    shoulder.y + (hip.y - shoulder.y) * ((capture.levels ?? autoLevels(capture, side))[key] ?? defaultLevels.neck!)
   );
 }
 

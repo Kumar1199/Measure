@@ -19,7 +19,8 @@ import { syntheticCapture } from "../lib/demo";
 import { angle, validatePose, validateView } from "../lib/poseValidation";
 import type { Profile, CaptureSet } from "../lib/types";
 import { scaledCapture } from "./fixtures";
-import { defaultPoints, measurementCatalog } from "../lib/measurementCatalog";
+import { defaultPoints } from "../lib/measurementCatalog";
+import { tailoringCatalog } from "../lib/tailoring";
 
 const fixtureSet = (): CaptureSet => ({
   front: syntheticCapture(),
@@ -32,34 +33,24 @@ const row = (captures: CaptureSet, key: string, heightCm = 175) =>
     (m) => m.key === key,
   )!;
 
-describe("Twelve-measurement specification", () => {
-  it("returns only the twelve requested fields with stable keys", () => {
-    const result = createResult(fixtureSet(), profile);
-    expect(result.measurements.map((m) => m.name)).toEqual([
-      "Neckline",
-      "Chest",
-      "Shoulder",
-      "Sleeve",
-      "Bicep",
-      "Wrist",
-      "Belly",
-      "Hip",
-      "Jacket Length",
-      "Pant Outseam",
-      "Thigh",
-      "Waist",
-    ]);
-    expect(new Set(result.measurements.map((m) => m.key)).size).toBe(12);
-    expect(result.measurements.map((m) => m.key)).toEqual(
-      measurementCatalog.map((m) => m.key),
-    );
+describe("Measurement specification", () => {
+  it("returns every tailoring measurement with unique keys and a range", () => {
+    const rows = createResult(fixtureSet(), profile).measurements;
+    expect(rows.map((m) => m.key)).toEqual(tailoringCatalog.map((m) => m.key));
+    expect(new Set(rows.map((m) => m.key)).size).toBe(rows.length);
+    for (const m of rows) {
+      expect(m.valueCm, m.key).toBeGreaterThan(0);
+      expect(m.rangeCm, m.key).toBeGreaterThan(0);
+    }
   });
-  it("never invents single-diameter neck or limb circumferences", () => {
-    for (const key of ["neck", "bicep", "wrist", "thigh"])
+  it("never invents single-diameter limb circumferences", () => {
+    for (const key of ["bicep", "wrist", "thigh"])
       expect(row(fixtureSet(), key).valueCm).toBeNull();
   });
   it("uses independent belly and waistband levels", () => {
     const c = fixtureSet();
+    c.front.levels = { ...defaultLevels };
+    c.side.levels = { ...defaultLevels };
     const belly = row(c, "belly").valueCm;
     const outseam = row(c, "pantOutseam").valueCm!;
     c.front.levels = { ...defaultLevels, waist: 0.95 };
@@ -117,7 +108,7 @@ describe("Twelve-measurement specification", () => {
     expect(second.differenceCm).toBe(8);
     expect(second.valueCm).toBe(92);
     expect(
-      confirmMeasurement(row(fixtureSet(), "neck"), 38).cameraEstimateCm,
+      confirmMeasurement(row(fixtureSet(), "bicep"), 38).cameraEstimateCm,
     ).toBeNull();
     expect(() => confirmMeasurement(initial, NaN)).toThrow();
   });
@@ -399,7 +390,7 @@ describe("Geometry and pose safety", () => {
     for (let x = 40; x < 60; x++) data[50 * w + x] = 1;
     for (let x = 80; x < 90; x++) data[50 * w + x] = 1;
     c.mask = { width: w, height: h, data };
-    expect(contourSlice(c, 0.5, 0.5)).toEqual({ left: 0.4, right: 0.59 });
+    expect(contourSlice(c, 0.5, 0.5)).toEqual({ left: 0.4, right: 0.6 });
   });
   it("flags multiple people, darkness, and an absent body", () => {
     const frame = syntheticCapture();

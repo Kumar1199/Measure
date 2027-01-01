@@ -40,20 +40,24 @@ export function limbSlice(c: Capture, a: number, b: number, t: number, side: boo
     // Pixel resolution is determined by the mask, not the high-res photo.
     const step=1/Math.hypot(nx*mask.width/c.width,ny*mask.height/c.height);
     const inside=(d:number,threshold:number)=>{
-      const xx=Math.round((x+nx*d)/c.width*mask.width),yy=Math.round((y+ny*d)/c.height*mask.height);
-      return xx>1&&xx<mask.width-2&&yy>1&&yy<mask.height-2&&mask.data[yy*mask.width+xx]>=threshold;
+      // Blend the four nearest pixels, so slanted limbs are not measured in steps.
+      const fx=(x+nx*d)/c.width*mask.width-0.5,fy=(y+ny*d)/c.height*mask.height-0.5;
+      const xx=Math.floor(fx),yy=Math.floor(fy),tx=fx-xx,ty=fy-yy;
+      if(xx<=1||xx>=mask.width-3||yy<=1||yy>=mask.height-3)return false;
+      const i=yy*mask.width+xx,d0=mask.data;
+      return (d0[i]*(1-tx)+d0[i+1]*tx)*(1-ty)+(d0[i+mask.width]*(1-tx)+d0[i+mask.width+1]*tx)*ty>=threshold;
     };
     if(!inside(0,0.8)) continue;
     const limit=bodyPixels*(a===23||a===24?0.12:0.075);
-    const extent=(sign:number,threshold:number)=>{let d=0;while(d<limit&&inside(sign*d,threshold))d+=step;return d;};
-    const left=extent(-1,0.65),right=extent(1,0.65);
+    const extent=(sign:number,threshold:number)=>{let d=0;while(d<limit&&inside(sign*d,threshold))d+=step/4;return Math.max(0,d-step/8);};
+    const left=extent(-1,0.5),right=extent(1,0.5);
     if(left>=limit||right>=limit)continue;
-    const width=left+right-step;
+    const width=left+right;
     if(width/step<8)continue; // Never invent precision from a few mask pixels.
-    const loose=extent(-1,0.5)+extent(1,0.5),strict=extent(-1,0.8)+extent(1,0.8);
+    const loose=extent(-1,0.4)+extent(1,0.4),strict=extent(-1,0.8)+extent(1,0.8);
     if(loose-strict>width*0.15)continue;
-    const l={x:(x-nx*(left-step/2))/c.width,y:(y-ny*(left-step/2))/c.height};
-    const r={x:(x+nx*(right-step/2))/c.width,y:(y+ny*(right-step/2))/c.height};
+    const l={x:(x-nx*left)/c.width,y:(y-ny*left)/c.height};
+    const r={x:(x+nx*right)/c.width,y:(y+ny*right)/c.height};
     widths.push(width);slices.push({widthPixels:width,left:l,right:r,resolvedPixels:width/step});
   }
   if(slices.length<3)return null;

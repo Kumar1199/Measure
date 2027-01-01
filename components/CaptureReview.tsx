@@ -1,14 +1,13 @@
 "use client";
-import { useState } from "react";
-import type { CaptureSet, CaptureLevels, View, Capture } from "@/lib/types";
-import { defaultLevels, levelY, torsoAnchors } from "@/lib/captureQuality";
+import type { CaptureSet, CaptureLevels, View, Capture, Profile, Measurement } from "@/lib/types";
+import { autoLevels, defaultLevels, levelY, torsoAnchors } from "@/lib/captureQuality";
 import { bodyReference } from "@/lib/bodyReference";
 import {
   defaultPoints,
   pointLabels,
   viewLabels,
 } from "@/lib/measurementCatalog";
-import { validateReview, calibrate, calculateMeasurements } from "@/lib/measurementCalculations";
+import { validateReview, calibrate, createResult } from "@/lib/measurementCalculations";
 import { precisionAngles, precisionSpanVariation } from "@/lib/precisionScan";
 
 const labels: Record<keyof CaptureLevels, string> = {
@@ -28,49 +27,45 @@ const colors = {
 const views: View[] = ["front", "side", "back", "arm"];
 export function CaptureReview({
   captures,
-  heightCm,
+  profile,
   onChange,
   onComplete,
-  onRetake,
 }: {
   captures: CaptureSet;
-  heightCm: number;
+  profile: Profile;
   onChange: (captures: CaptureSet) => void;
   onComplete: (captures: CaptureSet) => void;
-  onRetake: (view: View) => void;
 }) {
-  const [confirmed, setConfirmed] = useState(false);
-  const [backConfirmed, setBackConfirmed] = useState(false);
+  const { heightCm } = profile;
   const reviewed = {
     ...captures,
     ...Object.fromEntries(views.map((view) => [
       view,
       {
         ...captures[view],
-        levels: captures[view].levels ?? { ...defaultLevels },
+        levels: captures[view].levels ?? autoLevels(captures[view], view === "side"),
         points: captures[view].points ?? defaultPoints(captures[view], view),
         heightOffsets: captures[view].heightOffsets ?? { crown: 0, heel: 0 },
       },
     ])),
   } as CaptureSet;
   let error = "";
-  let preview: ReturnType<typeof calculateMeasurements> = [];
+  let preview: Measurement[] = [];
   try {
     validateReview(reviewed);
     views.forEach((v) => calibrate(reviewed[v], heightCm, v === "side"));
-    preview=calculateMeasurements(reviewed,{heightCm,unit:"cm",gender:"Unisex"});
+    preview = createResult(reviewed, profile).measurements;
   } catch (e) {
     error = e instanceof Error ? e.message : "Review capture geometry.";
   }
   const precisionVariation = precisionSpanVariation(captures.precision);
   const update = (view: View, values: Partial<Capture>) => {
-    setConfirmed(false);
     onChange({ ...reviewed, [view]: { ...reviewed[view], ...values } });
   };
   return (
     <section className="capture-review">
-      <div className="eyebrow">CHECK YOUR CAPTURE</div>
-      <h1>Check the measurement lines.</h1>
+      <div className="eyebrow">OPTIONAL</div>
+      <h1>Adjust the measurement lines.</h1>
       <p>
         Height reference: <strong>{heightCm.toFixed(1)} cm, barefoot.</strong>{" "}
         Align the dashed lines with the top of your head (excluding raised hair)
@@ -119,15 +114,6 @@ export function CaptureReview({
           return (
             <div className="profile-card" key={view}>
               <h2>{viewLabels[view]} view</h2>
-              <button
-                className="text-button"
-                onClick={() => {
-                  onChange(reviewed);
-                  onRetake(view);
-                }}
-              >
-                Retake {viewLabels[view].toLowerCase()} only
-              </button>
               <div className="capture-review-image">
                 {/* Local data URL, never uploaded. */}
                 {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -306,36 +292,17 @@ export function CaptureReview({
       </div>
       {error && <p role="alert">{error}</p>}
       {!!preview.length && <div className="review-estimates"><h2>Live estimates in centimeters</h2><p>Check photo placement. Stability does not establish accuracy.</p><div className="review-estimate-grid">{preview.map(row=><div key={row.key}><strong>{row.name}</strong><span>{row.valueCm===null?"Needs clearer capture / tape":row.valueCm.toFixed(1)+" cm"}</span>{row.valueCm===null&&<small>{row.method}</small>}</div>)}</div></div>}
-      <label className="review-confirm">
-        <input
-          type="checkbox"
-          checked={backConfirmed}
-          onChange={(e) => setBackConfirmed(e.target.checked)}
-        />{" "}
-        The Back photo shows my back with relaxed shoulders, and the Sleeve
-        photo shows the intended slightly bent arm.
-      </label>
-      <label className="review-confirm">
-        <input
-          type="checkbox"
-          checked={confirmed}
-          onChange={(e) => setConfirmed(e.target.checked)}
-        />{" "}
-        I checked all height references, body levels, endpoints and desired
-        hems.
-      </label>
       <div className="review-actions">
         <button
           className="button primary"
-          disabled={!confirmed || !backConfirmed || !!error}
+          disabled={!!error}
           onClick={() => onComplete(reviewed)}
         >
-          Calculate 12 measurements
+          Update my measurements
         </button>
       </div>
       <p>
-        All 12 measurements are attempted from the images. Small, obscured or merged neck/limb contours still need a clearer capture or tape entry. Confirm estimates with a tape before cutting.
-      </p>
+        You do not have to change anything here. Move a line only if it clearly misses the body part.</p>
     </section>
   );
 }

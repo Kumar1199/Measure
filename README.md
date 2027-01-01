@@ -1,6 +1,6 @@
 # FORM — Personal fitting studio
 
-Next.js App Router, TypeScript, Tailwind CSS and MediaPipe application with local pose inference, four-view guided capture, and exactly 12 tailoring measurements.
+Next.js App Router, TypeScript, Tailwind CSS and MediaPipe application with local pose inference, guided camera capture, and the body measurements a tailor needs for common men's and women's garments.
 
 ## Run
 
@@ -38,41 +38,58 @@ Create a Render Blueprint from this repository to apply the configuration. Rende
 
 ## Capture workflow
 
-1. Enter measured barefoot height. Height is calibration input, not a result field.
-2. Enable the camera once. Front, Side, Back and Sleeve views advance automatically on one continuous camera stream and worker, with eight-second pose-change intervals and illustrated standing guides. Every view includes head and bare feet for independent height calibration. Keep the camera fixed and turn on the same floor mark. Each stage has its own pose instructions and a stable hold/countdown. Cancelling or hiding the page stops the camera and requires an explicit resume; it never restarts automatically.
-3. The Back stage requires relaxed arms and square shoulders. Its orientation is user-confirmed on review; the model does not independently establish front versus back. The Sleeve stage uses the arm on the left of the unmirrored photo, slightly bent and held in the image plane.
-4. Review head/floor references, independent chest/belly/trouser-waist/hip lines, shoulder and sleeve endpoints, and chosen jacket/trouser hems. Retake any single view while preserving the others and their edits. Calibration profile is locked while accepted captures exist.
-5. Review the live measurement preview, correct lines/endpoints and confirm 12 results. All 12 are attempted from images; unresolved, merged or under-resolved contours remain null with a retake/tape explanation.
+1. Enter barefoot height (required) and weight (optional, but it narrows the round measurements). Choose Men, Women or Unisex.
+2. Enable the camera once. **Quick scan** (default) takes four positions: front, side, back and sleeve. **Detailed scan** takes twelve. Positions advance automatically. Keep the camera fixed and turn on the same spot, with head and bare feet in view.
+3. Results appear as soon as the last photo is taken. Nothing has to be dragged or confirmed.
+4. Optional: *Adjust lines* opens the photos so the measurement lines can be moved and the results recalculated.
+5. Pick what is being stitched to see only the measurements that garment needs.
 
-## Exactly twelve fields
+## Measurements and garments
 
-Neckline, Chest, Shoulder, Sleeve, Bicep, Wrist, Belly, Hip, Jacket Length, Pant Outseam, Thigh, Waist. There are no rise, inseam, height, calf or other legacy measurement rows. Screen, sample, JSON and print use the same catalog in lib/measurementCatalog.ts.
+There are 36 measurements (33 for men, without the bust-specific ones). They and the garments are defined in `lib/tailoring.ts`.
 
-- Chest, belly, hip and trouser waist use matching user-reviewed front and side contour levels and an ellipse approximation. Belly and trouser waist are independent; no fixed waistband offset is assumed.
-- Shoulder proposes locally bounded silhouette endpoints instead of only the inner skeletal joint centers. These are not guaranteed anatomical acromion locations and must be reviewed. A model-depth check rejects a rotated back. The result is a projected span, not a curved tape path.
-- Sleeve uses reviewed shoulder, elbow and cuff endpoints. Model world-landmark depth rejects segments whose projected/full length ratio is below 0.92. A sleeve projected more than 15% shorter than the matched arm in the front capture also requires a retake. Model meters are not used as tape scale and no correction is fitted to an individual user. The convention starts at the shoulder tip, not center back of neck.
-- Jacket Length is a user-selected side-neck/high-shoulder to front hem vertical projection. Pant Outseam is the reviewed waistband to desired hem vertical projection. Neither includes surface curvature or automatically added garment ease.
-- Neckline uses independent front/side neckline slices. Bicep, wrist and thigh use paired perpendicular contours of the same near-side limb, never a single diameter multiplied by pi. Each diameter requires at least eight mask pixels, three supported slices, confidence-boundary agreement and isolation from torso/other leg. Clothing cannot be distinguished reliably from the body. Close-ups without separate calibration are not silently used. All failures retain guided tape entry.
+- **Men:** shirt, trousers, suit, waistcoat, kurta, sherwani, pyjama.
+- **Women:** blouse, kurti, salwar, lehenga, gown, shirt/top, trousers, blazer.
 
-## Measurement robustness and limits
+All values are body measurements; no stitching ease is added.
 
-This is an estimation workflow, not a validated measuring instrument. Software tests do not establish human measurement accuracy. Compare repeated scans against repeated tape measurements at matched anatomical levels across people, clothing and cameras before setting an accuracy target.
+## How a value is calculated
 
-Each view retains up to seven valid observations. Bad poses, stalls, resolution changes and large apparent-height jumps reset the history. Each observation is calibrated separately, and reviewed endpoint corrections follow that observation's landmarks. Median measurements reduce isolated outliers; variable or insufficient observations produce manual fields. Three-row crown support and neighboring-row contour checks reduce mask noise. Side contours near arm landmarks and front torso runs containing arm centers are rejected heuristically; this cannot detect all occlusion or recover body shape under clothing.
+1. **Camera readings.** Height sets the scale of each photo. The floor is the bottom of the body outline when facing the camera, and the heel landmark otherwise. Outline widths at the chest, waist, belly, hip and limbs come from sub-pixel mask edges, and front and side widths are combined as an ellipse. Each view keeps up to seven observations and uses the median.
+2. **Body model.** `lib/bodyModel.ts` combines those readings with height and weight, using how body measurements vary together in the ANSUR II survey. Less certain readings count for less. A camera reading that strongly disagrees with the rest is dropped, so one bad photo no longer leaves a gap or a wild value.
+3. **Tape values.** A typed tape value is kept as is, and also improves the related measurements that have not been taped.
 
-Front/side apparent-height differences above 12% add a review notice; above 30%, combined-view circumferences are withheld. These are engineering safeguards, not validated accuracy thresholds. Invalid individual scale calibration must be corrected or retaken.
+Each row shows a ± range and where it came from: seen by the camera, worked out from the rest of the body, or a drafting rule. Armhole, bust-point gap and jacket length are drafting rules, because the survey has no direct equivalent.
 
-## Tape comparison and exports
+### Rebuilding the body model
 
-Schema version 2 contains exactly 12 measurements with stable string keys, canonical centimeters, methodology, source status, profile and calibration review metadata for all four views, including frame dimensions, crown/heel span, centimeters per pixel and model-depth projection ratios. Editing a field retains its original camera estimate, the tape/user-entered value and the signed camera-minus-tape difference. Repeated edits preserve the original estimate. This is an individual comparison record, not a population accuracy claim. No default garment allowances are applied or exported.
+`lib/bodyModel.json` holds only averages and covariances, never individual records. It is built from the public ANSUR II files (4,082 men and 1,986 women, hand-measured):
+
+```sh
+python scripts/build-body-model.py MALE.csv FEMALE.csv
+```
+
+## Accuracy: what has and has not been checked
+
+- On survey people left out of the model, with simulated camera noise and with height and weight given, typical errors were about 1 cm at the neck, shoulder and sleeve, 1.5 cm at the thigh, and 2 cm at the chest, belly and hip. Without weight, chest, belly and hip were about 2.5 cm.
+- On rendered 3D bodies passed through the real pose model, typical error was 3–5% at the chest, 2–3% at the hip and 6–7% at the belly and thigh, which read high. The previous version was 8–10% off at the chest and often gave no answer.
+- **It has not been validated on real people against a tape.** Measure with a tape before cutting cloth.
+- The survey covers US Army adults. Children, pregnancy and unusual builds fall outside it, and proportions differ between populations.
+- Loose clothing is read as body. Wear fitted clothes.
+
+Front/side apparent-height differences above 12% show a notice; above 30%, combined circumferences from the camera are not used.
+
+## Exports
+
+Schema version 3 contains the chosen garment, its measurements with stable keys in centimetres, range, basis and status, plus profile and calibration details for each view. Editing a value keeps the original estimate and the difference from it.
 
 ## Privacy
 
-Frames, masks, reviewed photos and profiles remain in memory. There are no accounts, uploads, analytics or browser persistence. Tracks stop after each capture, cancellation, hiding, errors or unmount. Exports contain measurement and calibration metadata, never images or masks. Accepted captures are discarded on completion, discard-all, reload or navigation away.
+Photos, masks and profiles stay in the memory of the browser tab. There are no accounts, uploads, analytics or browser storage. The camera stops after the scan, on cancelling, and when the page is hidden. Photos are kept until a new scan, reload or leaving the page so the lines can be adjusted. Exports never contain images or masks.
 
-## Validation
+## Tests
 
-Unit tests cover capture interruptions, slow inference, occlusion, framing, contour noise, independent levels, reviewed endpoints, burst variability, the 12-field contract and retained tape comparisons. Browser tests cover all four stages with mocked inference, single-view retakes, review on mobile, exact output counts, tape edits, exports, print, permissions and real model loading on a fake camera. Human pose and measurement accuracy still require physical testing.
+Unit tests cover capture interruptions, framing, occlusion, contours, calibration, the body model and the garment lists. Browser tests cover the full scan with mocked poses, adjusting lines, garments, tape edits, export, print, camera permission and loading the real model on a fake camera.
 
 ## Interpreting the first tape comparison
 

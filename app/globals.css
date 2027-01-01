@@ -1737,41 +1737,8 @@ h1 > span {
     font-size: 10px;
     margin-top: 6px;
   }
-  .profile-card fieldset {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 0 15px;
-  }
   .profile-card .field-label {
     margin-top: 18px;
-  }
-  .profile-card .field-label:nth-of-type(1) {
-    grid-column: 1;
-    grid-row: 1;
-  }
-  .profile-card .height-input {
-    grid-column: 1;
-    grid-row: 2;
-  }
-  .profile-card .field-label:nth-of-type(2) {
-    grid-column: 2;
-    grid-row: 1;
-  }
-  .profile-card .gender-options {
-    grid-column: 2;
-    grid-row: 2;
-  }
-  .profile-card .field-label:nth-of-type(3) {
-    grid-column: 1/-1;
-    grid-row: 3;
-  }
-  .profile-card .output-options {
-    grid-column: 1/-1;
-    grid-row: 4;
-  }
-  .profile-card .field-error {
-    grid-column: 1/-1;
-    grid-row: 5;
   }
   .height-input {
     padding: 6px 8px;
@@ -1782,14 +1749,11 @@ h1 > span {
   .height-input .unit-switch button {
     padding: 6px;
   }
-  .field-label > span {
-    display: none;
-  }
   .gender-options {
     gap: 4px;
   }
   .gender-options button {
-    font-size: 9px;
+    font-size: 12px;
   }
   .output-options button {
     padding: 11px;
@@ -2118,3 +2082,11 @@ h1 > span {
     grid-template-columns: 1fr;
   }
 }
+
+.result-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.garment-picker { display: grid; gap: 6px; font-size: 13px; flex: 1 1 220px; max-width: 360px; }
+.garment-picker select { font: inherit; font-size: 15px; padding: 11px 12px; border: 1px solid #4c5946; border-radius: 6px; background: #1d281a; color: #eef4e8; }
+.measurement-value .range { display: block; margin-top: 2px; font-size: 12px; }
+.input-unit { align-self: center; padding: 0 14px; font-size: 13px; }
+.measurement-row details { margin-top: 4px; font-size: 12px; }
+.measurement-row summary { cursor: pointer; }

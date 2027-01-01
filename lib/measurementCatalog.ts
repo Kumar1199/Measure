@@ -93,6 +93,12 @@ export const measurementCatalog: {
   },
 ];
 
+// Camera readings that feed the body model but are not shown as they are.
+export const supportingReadings: typeof measurementCatalog = [
+  ["underbust", "Under bust"], ["naturalWaist", "Natural waist"], ["calf", "Calf"],
+  ["jointWidth", "Shoulder joints"], ["jointArm", "Arm joints"],
+].map(([key, name]) => ({ key, name, category: "upper", guide: "" }));
+
 export const viewLabels: Record<View, string> = {
   front: "Front",
   side: "Side",

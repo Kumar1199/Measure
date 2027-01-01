@@ -7,11 +7,12 @@ import type {
   Profile,
   ScanResult,
 } from "./types";
-import { defaultPoints, measurementCatalog } from "./measurementCatalog";
+import { defaultPoints, measurementCatalog, supportingReadings } from "./measurementCatalog";
 import { bodyReference, visibleSideIndices } from "./bodyReference";
-import { defaultLevels, median, torsoAnchors } from "./captureQuality";
+import { autoLevels, defaultLevels, median, torsoAnchors } from "./captureQuality";
 import { limbSlice, limbIsIsolated } from "./silhouette";
 import { projectionRatio, projectionDiagnostics, sleeveIndices, armLengthRatioToFront } from "./projectionQuality";
+import { measureBody } from "./tailoring";
 import { precisionAngles, precisionDetail, precisionProfiles, precisionSpanVariation } from "./precisionScan";
 
 const coreViews: View[] = ["front", "side", "back", "arm"];
@@ -35,12 +36,19 @@ function singleMeasurements(
   const length = (c: Capture, a: Point, b: Point, isSide = false) =>
     Math.hypot((a.x - b.x) * c.width, (a.y - b.y) * c.height) *
     scale(c, isSide);
-  const circumference = (key: "neck" | "chest" | "belly" | "waist" | "hip") => {
+  const circumference = (key: "neck" | "chest" | "underbust" | "naturalWaist" | "belly" | "waist" | "hip") => {
+    const level = (c: Capture, isSide: boolean) => {
+      const l = c.levels ?? autoLevels(c, isSide);
+      // Two extra levels, placed between the reviewed chest and belly lines.
+      if (key === "underbust") return l.chest + (l.belly - l.chest) * 0.28;
+      if (key === "naturalWaist") return l.chest + (l.belly - l.chest) * 0.67;
+      return l[key] ?? defaultLevels.neck!;
+    };
     if (pair.severeMismatch) return null;
     const frontWidth = (() => {
       const c = key === "neck" || key === "chest" ? (torsoDetail ? { ...torsoDetail, levels: front.levels } : front) : front;
       const { shoulder, hip } = torsoAnchors(c, false);
-      const t = (c.levels ?? defaultLevels)[key] ?? defaultLevels.neck!;
+      const t = level(c, false);
       const y = shoulder.y + (hip.y - shoulder.y) * t;
       const x = shoulder.x + (hip.x - shoulder.x) * t;
       const slice = robustContourSlice(c, y, x);
@@ -49,7 +57,7 @@ function singleMeasurements(
     })();
     const depths = profileViews.map((c) => {
       const { shoulder, hip } = torsoAnchors(c, true);
-      const t = (c.levels ?? defaultLevels)[key] ?? defaultLevels.neck!;
+      const t = level(c, true);
       const y = shoulder.y + (hip.y - shoulder.y) * t;
       const x = shoulder.x + (hip.x - shoulder.x) * t;
       const slice = robustContourSlice(c, y, x);
@@ -90,7 +98,7 @@ function singleMeasurements(
   const compared=armLengthRatioToFront(front,arm);
   const shoulderProjection=projectionRatio(back,11,12);
   const sideTorso = torsoAnchors(side, true);
-  const waistband = (side.levels ?? defaultLevels).waist;
+  const waistband = (side.levels ?? autoLevels(side, true)).waist;
   const waistbandPoint = {
     x:
       sideTorso.shoulder.x +
@@ -129,6 +137,18 @@ function singleMeasurements(
         : pairedLimb(near[3],near[4],0.32);
     })(),
     waist: circumference("waist"),
+    underbust: circumference("underbust"),
+    naturalWaist: circumference("naturalWaist"),
+    calf: pairedLimb(near[4], near[5], 0.3),
+    jointWidth: length(front, front.landmarks[11], front.landmarks[12]),
+    jointArm: (() => {
+      const lengths = ([[front, 11, 13, 15], [front, 12, 14, 16], [arm, as, ae, aw]] as const)
+        .filter(([c, a, b, d]) =>
+          [a, b, d].every((i) => c.landmarks[i].visibility >= 0.6) &&
+          [projectionRatio(c, a, b), projectionRatio(c, b, d)].every((r) => r === null || r >= 0.92))
+        .map(([c, a, b, d]) => length(c, c.landmarks[a], c.landmarks[b]) + length(c, c.landmarks[b], c.landmarks[d]));
+      return lengths.length ? median(lengths) : null;
+    })(),
   };
   const methods: Record<string, string> = {
     neck: "Matched front/side neckline contours; ellipse estimate. Remove collars and hair from the neckline. If unresolved, retake with a clearer outline or enter a tape value.",
@@ -147,7 +167,7 @@ function singleMeasurements(
     pantOutseam:
       "Reviewed trouser waistband to selected hem. Vertical projection, not curved side-seam length.",
   };
-  return measurementCatalog.map((item, index) => {
+  return [...measurementCatalog, ...supportingReadings].map((item, index) => {
     const value = values[item.key];
     const valid = value !== null && Number.isFinite(value) && value > 0;
     return {
@@ -173,7 +193,7 @@ export function validateReview(captures: CaptureSet) {
   for (const view of ["front", "side", "back", "arm"] as const) {
     const c = captures[view];
     if (!c) throw new Error(`Capture the ${view} view before calculating.`);
-    const levels = c.levels ?? defaultLevels;
+    const levels = c.levels ?? autoLevels(c, view === "side");
     if (
       !Object.entries(levels).every(
         ([key,v]) => Number.isFinite(v) && v >= (key==="neck"?-0.35:0.05) && v <= (key==="neck"?-0.02:1.4),
@@ -204,7 +224,7 @@ export function validateReview(captures: CaptureSet) {
   const t = torsoAnchors(s, true);
   if (
     reviewedPoint(s, "pantHem", "side").y <=
-    t.shoulder.y + (t.hip.y - t.shoulder.y) * (s.levels ?? defaultLevels).waist
+    t.shoulder.y + (t.hip.y - t.shoulder.y) * (s.levels ?? autoLevels(s, true)).waist
   )
     throw new Error("Place the trouser hem below the waistband.");
 }
@@ -322,7 +342,7 @@ export function createResult(
   const { relativeDifference, reviewRequired, severeMismatch, message } =
     assessCapturePair(front, side, profile.heightCm);
   return {
-    measurements: calculateMeasurements(captures, profile),
+    ...measureBody(captures, profile, calculateMeasurements(captures, profile)),
     profile,
     capturedAt: new Date().toISOString(),
     demo: false,
@@ -411,7 +431,18 @@ export function contourSlice(
     run.right >= mask.width - 2
   )
     return null;
-  return { left: run.left / mask.width, right: run.right / mask.width };
+  // Place each edge where confidence crosses one half, between two pixels. Whole
+  // pixels always came out one pixel narrow, close to 1 cm at full-body distance.
+  const at = (x: number) => mask.data[row * mask.width + x];
+  const edge = (x: number, step: 1 | -1) => {
+    while (x + step > 0 && x + step < mask.width - 1 && at(x + step) >= 0.5) x += step;
+    const inside = at(x), outside = at(x + step);
+    const part = inside > outside ? Math.min(1, Math.max(0, (inside - 0.5) / (inside - outside))) : 0.5;
+    return x + 0.5 + step * part;
+  };
+  const left = threshold <= 0.65 ? edge(run.left, -1) : run.left;
+  const right = threshold <= 0.65 ? edge(run.right, 1) : run.right + 1;
+  return { left: left / mask.width, right: right / mask.width };
 }
 
 // Use neighboring rows and reject uncertain mask boundaries. One stray row
