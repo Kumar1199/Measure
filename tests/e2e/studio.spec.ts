@@ -293,7 +293,7 @@ test("loads the real local model, analyzes a camera feed, and releases the camer
   });
   await expect(
     page.getByText("Step into the frame so we can find your pose."),
-  ).toBeVisible({ timeout: 20000 });
+  ).toBeVisible({ timeout: 70000 });
   await page.getByRole("button", { name: "Cancel scan" }).click();
   expect(
     await page

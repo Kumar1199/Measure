@@ -7,6 +7,7 @@ export class PoseDetector {
     timer: ReturnType<typeof setTimeout>;
   };
   private ready: Promise<void>;
+  private warm = false;
   private initReject!: (error: Error) => void;
   private initTimer: ReturnType<typeof setTimeout>;
   constructor() {
@@ -30,6 +31,7 @@ export class PoseDetector {
         }
         if (type === "error") this.fail(new Error(message));
         if (type === "result" && this.pending) {
+          this.warm = true;
           clearTimeout(this.pending.timer);
           this.pending.resolve(frame);
           this.pending = undefined;
@@ -68,7 +70,8 @@ export class PoseDetector {
           this.fail(
             new Error("Camera analysis stopped responding. Please retry."),
           ),
-        12000,
+        // The first frame also warms up the model, which is slow on weak devices.
+        this.warm ? 12000 : 60000,
       );
       this.pending = { resolve, reject, timer };
       this.worker.postMessage({ type: "frame", bitmap, timestamp }, [bitmap]);
