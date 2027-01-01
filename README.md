@@ -30,6 +30,10 @@ $env:Path = 'D:\tailor\.runtime;' + $env:Path
 .\.runtime\node.exe node_modules/next/dist/bin/next dev --hostname 0.0.0.0
 ```
 
+## Deploy to Vercel
+
+Live at https://manikanta-form.vercel.app. Pushing to `main` deploys it. `vercel.json` downloads the pose model before building; no secrets or database are needed.
+
 ## Deploy to Render
 
 The root `render.yaml` defines a free Node web service in Singapore, tracking `main`. The build installs development dependencies, downloads the MediaPipe model/WASM assets, and builds Next.js. `npm start` binds to `0.0.0.0` and uses Render's `PORT` environment variable. No application secrets or database are needed. HTTPS on the deployed domain supports camera permissions.
